@@ -587,13 +587,18 @@
   const CELL_SELECTOR = ".notion-table-cell, .notion-table-view-cell, .notion-table-view-header-cell, td, th, [role='cell'], [role='columnheader']";
 
   function cellsOf(row) {
-    return Array.from(row.querySelectorAll(CELL_SELECTOR)).filter((cell) => {
+    const found = Array.from(row.querySelectorAll(CELL_SELECTOR)).filter((cell) => {
       const owner = cell.closest("tr, [role='row'], .notion-table-row, .notion-table-view-row, .notion-table-view-header-row");
       if (owner !== row) return false;
       // A <td> often wraps a .notion-table-cell; count only the outer one.
       const outer = cell.parentElement && cell.parentElement.closest(CELL_SELECTOR);
       return !(outer && row.contains(outer) && outer !== cell);
     });
+    if (found.length) return found;
+    // Rows without cell classes or roles: each direct child element is a cell.
+    // (Inferred: real Notion simple-table rows did not match any cell selector.)
+    const kids = Array.from(row.children).filter((el) => el.tagName !== "STYLE" && el.tagName !== "SCRIPT");
+    return kids.length > 1 ? kids : [];
   }
 
   function rowLooksHeader(row) {
@@ -632,7 +637,43 @@
       return true;
     });
     const header = rows.length > 0 && (rowLooksHeader(rows[0]) || /header/i.test(className(block)) || Boolean(block.querySelector("[class*='column-header'], [data-column-header='true']")));
-    return extractGrid(rows, header) || { type: "placeholder", text: "Table" };
+    const table = extractGrid(rows, header);
+    if (table && table.rows.length + table.headers.length > 0) return table;
+    return tableFallback(block);
+  }
+
+  function outermost(list) {
+    return list.filter((el) => !list.some((other) => other !== el && other.contains(el)));
+  }
+
+  // Simple tables that the Notion-class path could not read. Try, in order:
+  // any <table> rows, ARIA rows, Notion row blocks, a database-style view,
+  // and finally the block's visible text, so no content is lost.
+  function tableFallback(block) {
+    const tries = [
+      () => outermost(Array.from(block.querySelectorAll("tr"))),
+      () => outermost(Array.from(block.querySelectorAll("[role='row']"))),
+      () => outermost(Array.from(block.querySelectorAll(".notion-table-row, .notion-table_row-block, [class*='table_row'], [class*='table-row']"))),
+    ];
+    for (const attempt of tries) {
+      const rows = attempt();
+      if (rows.length) {
+        const grid = extractGrid(rows, rowLooksHeader(rows[0]));
+        if (grid && grid.rows.length + grid.headers.length > 0) return grid;
+      }
+    }
+    const asDatabase = extractDatabase(block);
+    if (asDatabase) return asDatabase;
+    return visibleTextFallback(block);
+  }
+
+  function visibleTextFallback(block) {
+    const lines = String(block.innerText || block.textContent || "")
+      .split(/\n+/)
+      .map(cleanText)
+      .filter(Boolean);
+    if (!lines.length) return null;
+    return lines.map((line) => ({ type: "paragraph", inlines: textInlines(line) }));
   }
 
   function groupTitle(group) {
@@ -877,6 +918,7 @@
     const out = [];
     if (inlineText(inlines).trim()) out.push({ type: "paragraph", inlines });
     out.push(...kids);
+    if (!out.length && childBlocks(block).length === 0) return visibleTextFallback(block);
     return out.length ? out : null;
   }
 
@@ -941,7 +983,7 @@
       case "column":
         return mapChildren(block, opts, opened);
       case "database":
-        return extractDatabase(block) || (isVisible(block) ? { type: "placeholder", text: "Database (visible view could not be read)" } : null);
+        return extractDatabase(block) || (isVisible(block) ? visibleTextFallback(block) : null);
       case "synced":
         return extractSynced(block, opts, opened);
       case "toc":
@@ -1029,13 +1071,32 @@
     return { ok: true, title: title || "Untitled" };
   }
 
-  globalThis.NotionExportExtract = { extractFromDocument };
+  // Debug snapshot: the page content root only, with scripts, styles, and
+  // event attributes removed. Nothing else from the Notion app is included.
+  function snapshotHtml(doc) {
+    const root = findContentRoot(doc);
+    if (!root) return "";
+    const copy = root.cloneNode(true);
+    for (const node of copy.querySelectorAll("script, style, noscript, iframe")) node.remove();
+    for (const node of [copy, ...copy.querySelectorAll("*")]) {
+      for (const attr of Array.from(node.attributes)) {
+        if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
+      }
+    }
+    const title = findTitle(doc);
+    const icon = findPageIcon(doc);
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title.replace(/</g, "&lt;")} | Notion</title></head><body>\n<!-- Notion Export debug snapshot. Icon: ${icon.replace(/-->/g, "")} -->\n<h1>${title.replace(/</g, "&lt;")}</h1>\n${copy.outerHTML}\n</body></html>`;
+  }
+
+  globalThis.NotionExportExtract = { extractFromDocument, snapshotHtml };
 
   if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage && !globalThis.__notionExportListener) {
     globalThis.__notionExportListener = true;
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!message || (message.type !== "extract" && message.type !== "preview")) return undefined;
-      const run = message.type === "preview"
+      if (!message || (message.type !== "extract" && message.type !== "preview" && message.type !== "snapshot")) return undefined;
+      const run = message.type === "snapshot"
+        ? Promise.resolve({ ok: true, html: snapshotHtml(document) })
+        : message.type === "preview"
         ? preview()
         : extractFromDocument(document).then((model) => {
           globalThis.__notionExportExtractCount = (globalThis.__notionExportExtractCount || 0) + 1;
