@@ -304,7 +304,7 @@ async function checkHtml() {
   }, prefs, css);
   check("letter margin", html.includes("margin: 0.60in"));
   check("letter size", html.includes("size: letter"));
-  check("orphans", html.includes("orphans: 2") && html.includes("widows: 2"));
+  check("orphans", html.includes("orphans: 3") && html.includes("widows: 3"));
   check("keep heading wrapper", html.includes("keep-heading") && html.includes("H1 keep") && html.includes("Short para"));
   check("short class", html.includes('class="short"'));
   check("long paragraph can split", html.includes(`>${"x".repeat(2000)}<`) && !html.includes(`class="short">${"x".repeat(40)}`));
@@ -490,7 +490,7 @@ async function checkDatabases() {
   check("child database found", flat.some((b) => b.type === "childDatabase" && b.title === "Weigh-ins"));
   check("database rows default 10", normalizePrefs({}).databaseRows === 10 && normalizePrefs({ databaseRows: "20" }).databaseRows === 20 && normalizePrefs({ databaseRows: 50 }).databaseRows === 10);
   const tableOf = (list) => list.find((b) => b.type === "table");
-  const noteOf = (list) => (list.find((b) => b.note) || { inlines: [{ text: "" }] }).inlines[0].text;
+  const noteOf = (list) => (list.find((b) => b.type === "table") || {}).note || "";
   const capped = capDatabases([lib], 10);
   check("cut to 10 with total note", tableOf(capped).rows.length === 10 && noteOf(capped) === "Showing 10 of 37 rows");
   check("database name shown", capped[0].type === "heading" && capped[0].inlines[0].text === "Exercise Library");
@@ -498,16 +498,23 @@ async function checkDatabases() {
   check("note without total", noteOf(noTotal) === "Showing first 5 rows");
   const small = capDatabases([{ ...lib, rows: lib.rows.slice(0, 3), total: null }], 10);
   check("no note when not cut", !small.some((b) => b.note));
+  const exact = capDatabases([{ ...lib, rows: lib.rows.slice(0, 5), total: null }], 5);
+  check("note when rows reach the cap", noteOf(exact) === "Showing first 5 rows");
+  const exactKnown = capDatabases([{ ...lib, rows: lib.rows.slice(0, 5), total: 5 }], 5);
+  check("no note when total equals shown", noteOf(exactKnown) === "");
+  const css0 = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const land = renderPrintDocument({ title: "L", blocks: capDatabases([{ ...lib, headers: Array(7).fill([{ text: "H" }]), rows: lib.rows.map((r) => [...r, ...Array(5).fill([{ text: "x" }])]) }], 5) }, normalizePrefs({ wideTables: "landscape" }), css0);
+  check("note inside landscape sheet", /<div class="landscape">(?:(?!<\/div>).)*<\/table><p class="note db-note[^"]*">Showing 5 of 37 rows<\/p><\/div>/.test(land));
   const resolved = capModel(await resolveChildDatabases(raw, loadFixturePage), 5);
   const rf = allBlocks(resolved.blocks);
   const weigh = rf.find((b) => b.type === "table" && JSON.stringify(b).includes("2026-10-01"));
   check("child database shown as table", weigh && weigh.rows.length === 5, weigh && weigh.rows.length);
-  check("child database note", rf.some((b) => b.note && b.inlines[0].text === "Showing first 5 rows"));
+  check("child database note", rf.some((b) => b.type === "table" && b.note === "Showing first 5 rows"));
   const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
   const html = renderPrintDocument(resolved, normalizePrefs({}), css);
   check("note rendered", html.includes('class="note db-note') && html.includes("Showing 5 of 37 rows"));
   const failed = await resolveChildDatabases({ blocks: [{ type: "childDatabase", title: "Gone", url: "https://www.notion.so/x-" + "d".repeat(32) }] }, loadFixturePage);
-  check("child database failure note", failed.blocks.some((b) => b.note && /Database not included/.test(b.inlines[0].text)));
+  check("child database failure note", failed.blocks.some((b) => b.note && /Database not included/.test(b.inlines[0].text)) && !failed.blocks.some((b) => b.type === "heading"));
 }
 
 // v0.3.1 loader: a fake browser where a page in a hidden tab never renders.
@@ -569,6 +576,22 @@ async function checkLoader() {
   check("loader: times out with skip message", message === "The page did not load in time.", message);
 }
 
+// v0.3.2: long pages mount blocks only near the viewport.
+async function checkLazy() {
+  const html = await (await fetch(chrome.runtime.getURL("test/fixtures/lazy.html"))).text();
+  const iframe = await mount(html);
+  iframe.style.height = "420px";
+  await new Promise((r) => setTimeout(r, 800));
+  const doc = iframe.contentDocument;
+  const mountedAtStart = doc.querySelectorAll("[data-block-id]").length;
+  const model = await globalThis.NotionExportExtract.extractFromDocument(doc, { timeoutMs: 3000, settleMs: 0, pollMs: 20, scrollPass: true, expandToggles: false });
+  iframe.remove();
+  const texts = model.blocks.filter((b) => b.type === "paragraph").map((b) => b.inlines.map((r) => r.text).join(""));
+  check("lazy: only part mounted at start", mountedAtStart > 0 && mountedAtStart < 40, mountedAtStart);
+  check("lazy: all 40 blocks read, in order", texts.length === 40 && texts[0] === "Lazy paragraph 1 of 40." && texts[39] === "Lazy paragraph 40 of 40.", `${texts.length}: ${texts.slice(0, 3).join(" | ")}`);
+  window.__lazyCounts = { before: mountedAtStart, after: texts.length };
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -580,6 +603,7 @@ async function main() {
   await checkChildren();
   await checkDatabases();
   await checkLoader();
+  await checkLazy();
   await checkDocx();
   finish();
 }

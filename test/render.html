@@ -22,7 +22,7 @@ const iframe = document.createElement("iframe");
 iframe.style.cssText = "width:1000px;height:700px";
 document.body.appendChild(iframe);
 await new Promise((r) => { iframe.onload = r; iframe.srcdoc = html; });
-const model = await withDb(await NotionExportExtract.extractFromDocument(iframe.contentDocument, { scrollPass: false, expandToggles: false, settleMs: 0 }));
+const model = await withDb(await NotionExportExtract.extractFromDocument(iframe.contentDocument, { scrollPass: q.get("scroll") === "1", expandToggles: false, settleMs: 0 }));
 const css = await (await fetch("../print/print.css")).text();
 let out;
 if (q.get("children") === "1") {
