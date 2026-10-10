@@ -2,7 +2,7 @@
 
 Unpacked Manifest V3 extension for Brave and other Chromium browsers. It exports the Notion page you have open to PDF, Word, or both. It reads the rendered page in the browser. It does not use a Notion integration token, the Notion API, or a server.
 
-Version 0.2.1. Chrome and Brave 131 or newer.
+Version 0.3.0. For a plain-language guide, see [HOW-TO.md](HOW-TO.md). Chrome and Brave 131 or newer.
 
 ## Load it in Brave
 
@@ -15,7 +15,7 @@ Pin Notion Export if you want it in the toolbar. Open a page on `app.notion.com`
 
 The popup shows the page title. Leave PDF, Word, or both selected and choose Export. On any other site the button is disabled and the popup says `This page is not a Notion page.`
 
-Settings are in the popup: open **Settings** under the Export button (paper, margins, wide tables, page numbers, ask where to save). Changes save right away and are reused. The same settings are also on the extension's Options page. **Save debug snapshot** (in Settings) saves the open page's Notion content HTML, with scripts removed, to Downloads, for diagnosing export problems. PDF is the default format until you change it. Asking where to save is on until you turn it off; then files go to the Downloads folder.
+Settings are in the popup: open **Settings** under the Export button (paper, margins, child page depth and files, wide tables, page numbers, ask where to save). Changes save right away and are reused. The same settings are also on the extension's Options page. **Save debug snapshot** (in Settings) saves the open page's Notion content HTML, with scripts removed, to Downloads, for diagnosing export problems. PDF is the default format until you change it. Asking where to save is on until you turn it off; then files go to the Downloads folder.
 
 Export opens a small window so the page can be printed. A PDF export attaches Brave’s debugger to that window, so Brave may show “started debugging this browser” until the file is saved. It does not debug the Notion tab. A Word-only export does not attach the debugger.
 
@@ -23,7 +23,7 @@ Word files are real `.docx` documents written in the extension (Office Open XML)
 
 ## What an export contains
 
-The export is the current page only: title, headings, paragraphs, lists, to-dos, toggles, callouts, quotes, code, simple tables, the visible database view, and loaded images. Child pages become links. Their bodies are not included. Hidden database views are skipped. Comments, videos, embeds, forms, and unloaded synced blocks become a single placeholder line when that block is on the page.
+The export is the current page only: title, headings, paragraphs, lists, to-dos, toggles, callouts, quotes, code, simple tables, the visible database view, and loaded images. Child pages become links unless **Child pages** is ticked in the popup; then each sub-page (not inline mentions, not database row pages) is loaded in an inactive tab, read with the same extractor, and closed. Depth is one level or all levels (max 3 levels, 25 pages). Output is one combined file (contents list, each child on a new page, depth-first) or a .zip with one file per page. A page that does not load in 20 s is skipped with a note. Code: `lib/children.js`; tab loading in `build/build.js` (`loadChildPage`). Hidden database views are skipped. Comments, videos, embeds, forms, and unloaded synced blocks become a single placeholder line when that block is on the page.
 
 Page size is Letter or A4. Margins are 0.6 in by default and can be set from 0.4 in to 1 in. Fonts follow the page’s Notion style: Default (system font such as Segoe UI), Serif, or Mono, at 11 pt (Mono 10 pt). Files are named with the page title and the date, for example `Workout Plan 2026-10-09.pdf`. Headers are off. Page numbers in the footer are off until you turn them on.
 
