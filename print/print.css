@@ -81,6 +81,14 @@ h1::after, h2::after, h3::after, .page-title::after {
   margin-bottom: -2.6em;
 }
 
+/* Reserve room for the table header and first rows below a heading/intro. */
+.keep-heading.before-table::after {
+  content: "";
+  display: block;
+  height: 5.5em;
+  margin-bottom: -5.5em;
+}
+
 .keep-heading {
   break-inside: avoid;
   page-break-inside: avoid;

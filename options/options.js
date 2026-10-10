@@ -14,7 +14,7 @@ function selectedSize() {
 
 function selectedWide() {
   const selected = document.querySelector('input[name="wideTables"]:checked');
-  return selected ? selected.value : "landscape";
+  return selected ? selected.value : "shrink";
 }
 
 function apply(prefs) {
