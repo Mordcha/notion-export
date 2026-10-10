@@ -592,6 +592,24 @@ async function checkLazy() {
   window.__lazyCounts = { before: mountedAtStart, after: texts.length };
 }
 
+// v0.3.3: trimmed from the owner's real Notion snapshot.
+async function checkRealDom() {
+  const model = await extractFixture("real-db");
+  const flat = allBlocks(model.blocks);
+  const table = flat.find((b) => b.type === "table" && b.database);
+  check("real: database read", table && table.rows.length === 3 && table.headers.length === 8, table && [table.rows.length, table.headers.length]);
+  check("real: database name found", table && table.dbTitle === "Workout Log", table && table.dbTitle);
+  check("real: view tabs not printed", !JSON.stringify(model.blocks).includes("Default view") && !JSON.stringify(model.blocks).includes("Latest first"));
+  check("real: child database found", flat.some((b) => b.type === "childDatabase" && b.title === "Weigh-ins"), JSON.stringify(flat.map((b) => [b.type, b.title || ""])));
+  check("real: row pages are not child pages", (model.childPages || []).length === 1 && model.childPages[0].title.includes("Workout Plan"), JSON.stringify(model.childPages));
+  const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const capped = capModel(model, 10);
+  const shrink = renderPrintDocument(capped, normalizePrefs({}), css);
+  check("real: name glued to table (portrait)", /<div class="keep-heading before-table"><h3>Workout Log<\/h3><\/div><table/.test(shrink));
+  const land = renderPrintDocument(capped, normalizePrefs({ wideTables: "landscape" }), css);
+  check("real: name on landscape sheet", /<div class="landscape"><h3>Workout Log<\/h3><table/.test(land));
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -604,6 +622,7 @@ async function main() {
   await checkDatabases();
   await checkLoader();
   await checkLazy();
+  await checkRealDom();
   await checkDocx();
   finish();
 }
