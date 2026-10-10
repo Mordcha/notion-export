@@ -3,7 +3,7 @@ import { buildDocx } from "../lib/docx.js";
 import { renderPrintDocument } from "../lib/html.js";
 import { printTabToPdfBase64 } from "../lib/print-pdf.js";
 import { publishStatus } from "../lib/status.js";
-import { sanitizeFilename } from "../lib/text.js";
+import { datedFilename, sanitizeFilename } from "../lib/text.js";
 
 const messageEl = document.getElementById("message");
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -314,7 +314,7 @@ async function main() {
     }
     job = { ...job, title: model.title || "Untitled" };
     await idbSet(`job:${job.id}`, job);
-    const base = sanitizeFilename(model.title);
+    const base = datedFilename(model.title);
     const wantWord = Boolean(job.toggles && job.toggles.word);
     const wantPdf = Boolean(job.toggles && job.toggles.pdf);
     if (wantWord) {

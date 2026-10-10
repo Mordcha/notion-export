@@ -2,7 +2,7 @@
 
 Unpacked Manifest V3 extension for Brave and other Chromium browsers. It exports the Notion page you have open to PDF, Word, or both. It reads the rendered page in the browser. It does not use a Notion integration token, the Notion API, or a server.
 
-Version 0.1.1. Chrome and Brave 131 or newer.
+Version 0.2.0. Chrome and Brave 131 or newer.
 
 ## Load it in Brave
 
@@ -25,11 +25,21 @@ Word files are real `.docx` documents written in the extension (Office Open XML)
 
 The export is the current page only: title, headings, paragraphs, lists, to-dos, toggles, callouts, quotes, code, simple tables, the visible database view, and loaded images. Child pages become links. Their bodies are not included. Hidden database views are skipped. Comments, videos, embeds, forms, and unloaded synced blocks become a single placeholder line when that block is on the page.
 
-Page size is Letter or A4. Margins are 0.6 in by default and can be set from 0.4 in to 1 in. Body text is Georgia 11 pt. Headings are Calibri and smaller than Notion’s on-screen sizes. Headers are off. Page numbers in the footer are off until you turn them on.
+Page size is Letter or A4. Margins are 0.6 in by default and can be set from 0.4 in to 1 in. Fonts follow the page’s Notion style: Default (system font such as Segoe UI), Serif, or Mono, at 11 pt (Mono 10 pt). Files are named with the page title and the date, for example `Workout Plan 2026-10-09.pdf`. Headers are off. Page numbers in the footer are off until you turn them on.
 
-Headings stay with the start of the following block. Short paragraphs, list items, table rows, callouts, quotes, and code blocks stay intact when they fit on one page. Tables may split between rows and repeat the header row. Images stay with their captions. Dividers stay in the text; they are not page breaks.
+Headings stay with the start of the following block (the first list item or a short paragraph), so long sections can start mid-page and pages fill up. A heading is never left alone at the bottom of a page, and lines are never cut. Short paragraphs, list items, table rows, and short callouts, quotes, and code blocks stay whole; longer ones may continue on the next page. Simple tables print as tables, database rows print once, and empty list items are dropped. Callout icons sit beside the text, and the page icon shows before the title.
+
+Wide tables (6 or more columns) follow the Wide tables preference: Landscape page (default; the table and its heading go on a landscape sheet, the rest stays portrait), Shrink to fit, or As is. Tables may split between rows and repeat the header row. Images stay with their captions. Dividers stay in the text; they are not page breaks.
 
 ## Checks
+
+Quick checks on any machine with Chrome (no Brave needed), from this folder:
+
+- `python3 -m http.server 8765`, then open `http://127.0.0.1:8765/test/selftest-http.html` (or headless `--dump-dom`); it shows `{"ok":true}`.
+- `test/render_fixtures.sh OUTDIR` prints each fixture in `test/fixtures/` through the real extractor, `lib/html.js`, and `print/print.css` to PDF and PNG. Add `"&wide=shrink"` as a second argument to try another wide-table mode.
+
+The fixtures are small, Notion-shaped pages modeled on real exports: `workout` (simple table, database view, callouts, nested bullets, long sections), `longtext`, `toggles`, `serif`, and `mono`.
+
 
 The acceptance checks live in `test/run_tests.py`. They load the unpacked extension in a temporary Brave profile (not your Brave profile) and cover:
 

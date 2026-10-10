@@ -12,12 +12,19 @@ function selectedSize() {
   return selected ? selected.value : "letter";
 }
 
+function selectedWide() {
+  const selected = document.querySelector('input[name="wideTables"]:checked');
+  return selected ? selected.value : "landscape";
+}
+
 function apply(prefs) {
   applying = true;
   const size = document.querySelector(`input[name="pageSize"][value="${prefs.pageSize}"]`);
   if (size) size.checked = true;
   marginInput.value = prefs.marginInches.toFixed(2);
   marginValue.textContent = `${prefs.marginInches.toFixed(2)} in`;
+  const wide = document.querySelector(`input[name="wideTables"][value="${prefs.wideTables}"]`);
+  if (wide) wide.checked = true;
   numbersInput.checked = prefs.pageNumbers === true;
   askInput.checked = prefs.askWhereToSave !== false;
   applying = false;
@@ -31,12 +38,13 @@ async function persist() {
     marginInches: Number(marginInput.value),
     pageNumbers: numbersInput.checked,
     askWhereToSave: askInput.checked,
+    wideTables: selectedWide(),
   });
   apply(prefs);
   savedEl.hidden = false;
 }
 
-for (const input of document.querySelectorAll('input[name="pageSize"]')) {
+for (const input of document.querySelectorAll('input[name="pageSize"], input[name="wideTables"]')) {
   input.addEventListener("change", () => persist().catch(showError));
 }
 marginInput.addEventListener("input", () => {
@@ -59,6 +67,7 @@ loadPrefs().then((prefs) => {
   document.documentElement.dataset.margin = prefs.marginInches.toFixed(2);
   document.documentElement.dataset.pageNumbers = prefs.pageNumbers ? "1" : "0";
   document.documentElement.dataset.askWhereToSave = prefs.askWhereToSave ? "1" : "0";
+  document.documentElement.dataset.wideTables = prefs.wideTables;
 }).catch((error) => {
   showError(error);
   document.documentElement.dataset.ready = "1";

@@ -18,9 +18,15 @@
       <input id="margin" type="range" min="0.4" max="1" step="0.05" value="0.6">
       <output id="margin-value">0.60 in</output>
     </label>
+    <fieldset>
+      <legend>Wide tables (6 or more columns)</legend>
+      <label><input type="radio" name="wideTables" value="landscape" checked> Landscape page</label>
+      <label><input type="radio" name="wideTables" value="shrink"> Shrink to fit</label>
+      <label><input type="radio" name="wideTables" value="asis"> As is</label>
+    </fieldset>
     <label class="numbers"><input id="page-numbers" type="checkbox"> Page numbers in the footer</label>
     <label class="numbers"><input id="ask-where" type="checkbox" checked> Ask where to save each file</label>
-    <p class="note">Body is Georgia 11 pt. Headings are Calibri. When asking is off, files go to the Downloads folder.</p>
+    <p class="note">Fonts follow each page's Notion style (Default, Serif, or Mono). Files are named with the page title and today's date. When asking is off, files go to the Downloads folder.</p>
     <p id="saved" class="saved" hidden>Saved</p>
   </main>
   <script type="module" src="options.js"></script>
