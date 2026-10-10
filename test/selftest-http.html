@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Notion Export self-test (plain http)</title></head>
+<body>
+  <!-- Same as selftest.html, for a plain web server (no extension APIs). -->
+  <pre id="result">running</pre>
+  <script>globalThis.chrome = globalThis.chrome || {}; chrome.runtime = chrome.runtime || { getURL: (p) => new URL("../" + p, location.href).href };</script>
+  <script src="../content/extract.js"></script>
+  <script type="module" src="selftest.js"></script>
+</body>
+</html>

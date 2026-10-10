@@ -499,7 +499,7 @@ def test_pages(browser: Browser, ext_id: str) -> None:
             and snapshot.get("margin") == "0.60"
             and snapshot.get("pageNumbers") == "0"
             and snapshot.get("askWhereToSave") == "1"
-            and "Body is Georgia 11 pt. Headings are Calibri." in snapshot.get("body", "")
+            and "Fonts follow each page's Notion style" in snapshot.get("body", "")
         )
         record("options defaults", ok, "" if ok else json.dumps(snapshot)[:400])
     except Exception as error:

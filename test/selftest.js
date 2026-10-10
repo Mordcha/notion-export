@@ -1,7 +1,7 @@
 import { buildDocx } from "../lib/docx.js";
 import { renderPrintDocument } from "../lib/html.js";
 import { normalizePrefs, normalizeToggles } from "../lib/prefs.js";
-import { sanitizeFilename } from "../lib/text.js";
+import { datedFilename, sanitizeFilename } from "../lib/text.js";
 import { isNotionUrl } from "../lib/url.js";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -161,6 +161,10 @@ function checkPrefs() {
   check("filename reserved", sanitizeFilename("CON") === "CON page");
   check("filename empty", sanitizeFilename("   ") === "Untitled");
   check("filename length", sanitizeFilename("a".repeat(100)).length === 80);
+  check("filename has date", datedFilename("My: Page", new Date(2026, 9, 9)) === "My Page 2026-10-09");
+  check("wide tables default landscape", normalizePrefs({}).wideTables === "landscape");
+  check("wide tables shrink kept", normalizePrefs({ wideTables: "shrink" }).wideTables === "shrink");
+  check("wide tables bad value", normalizePrefs({ wideTables: "huge" }).wideTables === "landscape");
 }
 
 async function checkExtract() {
@@ -293,7 +297,7 @@ async function checkHtml() {
   }, prefs, css);
   check("letter margin", html.includes("margin: 0.60in"));
   check("letter size", html.includes("size: letter"));
-  check("orphans", html.includes("orphans: 3") && html.includes("widows: 3"));
+  check("orphans", html.includes("orphans: 2") && html.includes("widows: 2"));
   check("keep heading wrapper", html.includes("keep-heading") && html.includes("H1 keep") && html.includes("Short para"));
   check("short class", html.includes('class="short"'));
   check("long paragraph can split", html.includes(`>${"x".repeat(2000)}<`) && !html.includes(`class="short">${"x".repeat(40)}`));
@@ -380,6 +384,57 @@ async function checkDocx() {
   check("page field", a4.includes("PAGE") && a4.includes("footer1.xml"));
 }
 
+// v0.2.0 fixes, checked against the small Notion-shaped fixtures in test/fixtures/.
+async function extractFixture(name) {
+  const html = await (await fetch(chrome.runtime.getURL(`test/fixtures/${name}.html`))).text();
+  const iframe = await mount(html);
+  const model = await globalThis.NotionExportExtract.extractFromDocument(iframe.contentDocument, {
+    timeoutMs: 2000, settleMs: 0, pollMs: 20, scrollPass: false, expandToggles: false,
+  });
+  iframe.remove();
+  return model;
+}
+
+function allBlocks(blocks, out = []) {
+  for (const block of blocks || []) {
+    out.push(block);
+    allBlocks(block.children, out);
+    for (const item of block.items || []) allBlocks(item.children, out);
+  }
+  return out;
+}
+
+async function checkLayoutFixes() {
+  const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const model = await extractFixture("workout");
+  const flat = allBlocks(model.blocks);
+  const tables = flat.filter((block) => block.type === "table");
+  check("simple table read (div rows)", tables.some((t) => t.rows.length >= 5 && JSON.stringify(t).includes("Full-body A")), JSON.stringify(tables).slice(0, 300));
+  check("no Table placeholder", !flat.some((block) => block.type === "placeholder" && block.text === "Table"));
+  const log = tables.find((t) => t.headers.length === 9);
+  check("database rows not duplicated", log && log.rows.length === 4, log && log.rows.length);
+  const items = flat.filter((block) => block.type === "list").flatMap((list) => list.items);
+  check("no empty list items", items.length > 0 && items.every((item) => item.inlines.map((r) => r.text).join("").trim()));
+  check("page icon read", model.icon === "\u{1F3CB}\uFE0F", model.icon);
+  check("callout icon read", flat.some((block) => block.type === "callout" && block.icon === "\u{1F3AF}"));
+  const prefs = normalizePrefs({});
+  const html = renderPrintDocument(model, prefs, css);
+  check("landscape named page", html.includes("@page wide") && html.includes('class="landscape"'));
+  check("log heading on landscape sheet", /<div class="landscape"><h2>[^<]*Log<\/h2><table/.test(html));
+  check("page icon in title", html.includes('class="page-icon"'));
+  const shrink = renderPrintDocument(model, normalizePrefs({ wideTables: "shrink" }), css);
+  check("shrink mode", shrink.includes("wide-shrink") && !shrink.includes('class="landscape"'));
+  const asis = renderPrintDocument(model, normalizePrefs({ wideTables: "asis" }), css);
+  check("as-is mode", asis.includes("wide-asis") && !asis.includes('class="landscape"'));
+  check("heading glued to first rule only", /<div class="keep-heading"><h2>[^<]*Rules<\/h2><ul><li[^>]*>(?:(?!<\/li>).)*<\/li><\/ul><\/div><ul>/.test(html));
+  const html2 = (await extractFixture("toggles"));
+  check("html table header row", allBlocks(html2.blocks).some((b) => b.type === "table" && b.rows.length >= 2));
+  check("default font", (await extractFixture("longtext")).font === "default");
+  check("serif font", (await extractFixture("serif")).font === "serif");
+  const mono = await extractFixture("mono");
+  check("mono font", mono.font === "mono" && renderPrintDocument(mono, prefs, css).includes('class="font-mono"'));
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -387,6 +442,7 @@ async function main() {
   await checkExtract();
   await checkLoading();
   await checkHtml();
+  await checkLayoutFixes();
   await checkDocx();
   finish();
 }

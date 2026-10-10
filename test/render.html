@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>render fixture</title></head>
+<body><pre id="log">loading</pre>
+<script src="../content/extract.js"></script>
+<script type="module">
+// Dev harness: extract a fixture with the real extractor, then replace this
+// document with the print HTML the extension would print. Used with
+// headless Chrome --print-to-pdf (see test/render_fixtures.sh).
+import { renderPrintDocument } from "../lib/html.js";
+import { normalizePrefs } from "../lib/prefs.js";
+const q = new URLSearchParams(location.search);
+const fx = q.get("fx") || "workout";
+const prefs = normalizePrefs({ pageSize: q.get("size") || "letter", marginInches: Number(q.get("margin") || 0.6), wideTables: q.get("wide") || undefined });
+const html = await (await fetch(`fixtures/${fx}.html`)).text();
+const iframe = document.createElement("iframe");
+iframe.style.cssText = "width:1000px;height:700px";
+document.body.appendChild(iframe);
+await new Promise((r) => { iframe.onload = r; iframe.srcdoc = html; });
+const model = await NotionExportExtract.extractFromDocument(iframe.contentDocument, { scrollPass: false, expandToggles: false, settleMs: 0 });
+const css = await (await fetch("../print/print.css")).text();
+const out = renderPrintDocument(model, prefs, css);
+document.open(); document.write(out); document.close();
+</script></body></html>
