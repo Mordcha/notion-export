@@ -64,6 +64,16 @@ label {
   color: #6b4e12;
 }
 
+.hint.muted {
+  color: #5e5a54;
+  margin: -4px 0 8px;
+}
+
+.toggles {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .status.error {
   color: #8a2b2b;
 }

@@ -34,6 +34,7 @@ async function persist() {
   if (applying) return;
   marginValue.textContent = `${Number(marginInput.value).toFixed(2)} in`;
   const prefs = await savePrefs({
+    ...(await loadPrefs()),
     pageSize: selectedSize(),
     marginInches: Number(marginInput.value),
     pageNumbers: numbersInput.checked,

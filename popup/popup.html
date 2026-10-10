@@ -11,7 +11,9 @@
   <div class="toggles">
     <label><input id="pdf" type="checkbox" checked> PDF</label>
     <label><input id="word" type="checkbox"> Word</label>
+    <label title="Also export the sub-pages of this page"><input id="children" type="checkbox"> Child pages</label>
   </div>
+  <p id="child-count" class="hint muted" hidden></p>
   <p id="hint" class="hint" hidden>Choose PDF, Word, or both.</p>
   <button id="export" type="button" disabled>Export</button>
   <p id="status" class="status" role="status"></p>
@@ -26,6 +28,18 @@
       </label>
       <label class="row">Margins
         <span class="range"><input id="margin" type="range" min="0.4" max="1" step="0.05" value="0.6"><output id="margin-value">0.60 in</output></span>
+      </label>
+      <label class="row">Child page depth
+        <select id="childDepth">
+          <option value="one">One level down</option>
+          <option value="all">All levels (up to 3)</option>
+        </select>
+      </label>
+      <label class="row">Child page files
+        <select id="fileStyle">
+          <option value="combined">One combined file</option>
+          <option value="zip">One file per page (.zip)</option>
+        </select>
       </label>
       <label class="row">Wide tables
         <select id="wideTables">

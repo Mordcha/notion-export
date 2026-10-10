@@ -7,6 +7,8 @@ const BUSY_MS = 10 * 60 * 1000;
 const titleEl = document.getElementById("page-title");
 const pdfInput = document.getElementById("pdf");
 const wordInput = document.getElementById("word");
+const childrenInput = document.getElementById("children");
+const childCountEl = document.getElementById("child-count");
 const hintEl = document.getElementById("hint");
 const exportBtn = document.getElementById("export");
 const statusEl = document.getElementById("status");
@@ -46,7 +48,7 @@ function bindToggle(input) {
     }
     hintEl.hidden = true;
     try {
-      await saveToggles({ pdf: pdfInput.checked, word: wordInput.checked });
+      await saveToggles({ pdf: pdfInput.checked, word: wordInput.checked, children: childrenInput.checked });
     } catch (error) {
       statusEl.textContent = error && error.message ? error.message : "Could not save the format choice.";
       statusEl.className = "status error";
@@ -54,15 +56,34 @@ function bindToggle(input) {
   });
 }
 
+let childCount = null;
+
+function showChildCount() {
+  if (childCount == null || !childrenInput.checked) {
+    childCountEl.hidden = true;
+    return;
+  }
+  const deep = depthInput.value === "all";
+  childCountEl.textContent = childCount === 0
+    ? "No child pages found on this page."
+    : `${childCount} child page${childCount === 1 ? "" : "s"} found${deep ? " (more may be inside them; up to 25 pages)" : ""}.`;
+  childCountEl.hidden = false;
+}
+
 async function previewTitle(tab) {
+  const take = (response) => {
+    if (response && typeof response.childCount === "number") childCount = response.childCount;
+    showChildCount();
+    return response.title;
+  };
   try {
     const response = await chrome.tabs.sendMessage(tab.id, { type: "preview" });
-    if (response && response.ok && response.title) return response.title;
+    if (response && response.ok && response.title) return take(response);
   } catch {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content/extract.js"] });
       const response = await chrome.tabs.sendMessage(tab.id, { type: "preview" });
-      if (response && response.ok && response.title) return response.title;
+      if (response && response.ok && response.title) return take(response);
     } catch {
       return pageTitleFromTab(tab);
     }
@@ -77,6 +98,7 @@ async function init() {
   ]);
   pdfInput.checked = toggles.pdf;
   wordInput.checked = toggles.word;
+  childrenInput.checked = toggles.children === true;
   const tab = tabs && tabs[0];
   notion = Boolean(tab && isNotionUrl(tab.url));
   tabId = notion ? tab.id : null;
@@ -97,6 +119,14 @@ async function init() {
 
 bindToggle(pdfInput);
 bindToggle(wordInput);
+childrenInput.addEventListener("change", async () => {
+  showChildCount();
+  try {
+    await saveToggles({ pdf: pdfInput.checked, word: wordInput.checked, children: childrenInput.checked });
+  } catch {
+    // The choice still applies to this export.
+  }
+});
 
 exportBtn.addEventListener("click", async () => {
   if (!notion || !tabId || busy) return;
@@ -108,7 +138,7 @@ exportBtn.addEventListener("click", async () => {
     const response = await chrome.runtime.sendMessage({
       type: "export",
       tabId,
-      toggles: { pdf: pdfInput.checked, word: wordInput.checked },
+      toggles: { pdf: pdfInput.checked, word: wordInput.checked, children: childrenInput.checked },
     });
     if (!response || response.ok === false) {
       busy = false;
@@ -131,6 +161,8 @@ const sizeInput = document.getElementById("pageSize");
 const marginInput = document.getElementById("margin");
 const marginValue = document.getElementById("margin-value");
 const wideInput = document.getElementById("wideTables");
+const depthInput = document.getElementById("childDepth");
+const styleInput = document.getElementById("fileStyle");
 const numbersInput = document.getElementById("page-numbers");
 const askInput = document.getElementById("ask-where");
 
@@ -139,6 +171,9 @@ function applyPrefs(prefs) {
   marginInput.value = prefs.marginInches.toFixed(2);
   marginValue.textContent = `${prefs.marginInches.toFixed(2)} in`;
   wideInput.value = prefs.wideTables;
+  depthInput.value = prefs.childDepth;
+  styleInput.value = prefs.fileStyle;
+  showChildCount();
   numbersInput.checked = prefs.pageNumbers === true;
   askInput.checked = prefs.askWhereToSave !== false;
 }
@@ -149,6 +184,8 @@ async function persistPrefs() {
       pageSize: sizeInput.value,
       marginInches: Number(marginInput.value),
       wideTables: wideInput.value,
+      childDepth: depthInput.value,
+      fileStyle: styleInput.value,
       pageNumbers: numbersInput.checked,
       askWhereToSave: askInput.checked,
     });
@@ -162,7 +199,7 @@ async function persistPrefs() {
 marginInput.addEventListener("input", () => {
   marginValue.textContent = `${Number(marginInput.value).toFixed(2)} in`;
 });
-for (const input of [sizeInput, marginInput, wideInput, numbersInput, askInput]) {
+for (const input of [sizeInput, marginInput, wideInput, depthInput, styleInput, numbersInput, askInput]) {
   input.addEventListener("change", persistPrefs);
 }
 settingsEl.addEventListener("toggle", () => {
