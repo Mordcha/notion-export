@@ -1,7 +1,9 @@
 import { idbGet, idbSet } from "../lib/idb.js";
 import { buildDocx } from "../lib/docx.js";
 import { renderCombinedDocument, renderPrintDocument } from "../lib/html.js";
-import { collectPages, combineForWord, depthLimit, MAX_PAGES } from "../lib/children.js";
+import { collectPages, combineForWord, depthLimit, MAX_PAGES, resolveChildDatabases } from "../lib/children.js";
+import { createChildLoader } from "../lib/child-loader.js";
+import { capModel } from "../lib/database.js";
 import { zipStore } from "../lib/zip.js";
 import { printTabToPdfBase64 } from "../lib/print-pdf.js";
 import { publishStatus } from "../lib/status.js";
@@ -297,38 +299,32 @@ async function pdfBytes(html, prefs) {
   return bytes;
 }
 
-// Load one child page in an inactive tab, read it with the same extractor,
-// and close the tab. Gives up after CHILD_TIMEOUT_MS.
-async function loadChildPage(url) {
-  const tab = await chrome.tabs.create({ url, active: false });
-  const started = Date.now();
-  try {
-    let lastError = "The page did not load in time.";
-    while (Date.now() - started < CHILD_TIMEOUT_MS) {
-      await delay(700);
-      let current;
-      try {
-        current = await chrome.tabs.get(tab.id);
-      } catch {
-        throw new Error("The page tab was closed.");
-      }
-      if (current.status !== "complete") continue;
-      try {
-        const response = await extract(tab.id);
-        if (response && response.ok && response.model) return response.model;
-        lastError = (response && response.error) || lastError;
-      } catch (error) {
-        lastError = (error && error.message) || lastError;
-      }
-    }
-    throw new Error(/still loading/i.test(lastError) ? "The page did not load in time." : lastError);
-  } finally {
-    try {
-      await chrome.tabs.remove(tab.id);
-    } catch {
-      // Already closed.
-    }
+// One loader per export: pages open in one small unfocused window (see lib/child-loader.js).
+let loader = null;
+
+async function pageLoader() {
+  if (loader) return loader;
+  const tab = await currentTab();
+  loader = createChildLoader(chrome, { timeoutMs: CHILD_TIMEOUT_MS, returnWindowId: tab.windowId });
+  return loader;
+}
+
+async function closeLoader() {
+  if (loader) await loader.close();
+  loader = null;
+}
+
+// Child databases on the page are loaded and shown as tables (first N rows).
+async function withDatabases(job, model) {
+  const hasChildDb = JSON.stringify(model.blocks || []).includes('"childDatabase"');
+  let resolved = model;
+  if (hasChildDb) {
+    const load = await pageLoader();
+    resolved = await resolveChildDatabases(model, (url) => load.load(url), (title) => {
+      announce(job, "reading", `Loading database: ${title}…`);
+    });
   }
+  return capModel(resolved, (job.prefs && job.prefs.databaseRows) || 10);
 }
 
 function uniqueName(name, used) {
@@ -349,11 +345,13 @@ function uniqueName(name, used) {
 async function exportWithChildren(job, model, wantPdf, wantWord) {
   const prefs = job.prefs || {};
   await announce(job, "reading", "Reading child pages…");
-  const entries = await collectPages(model, loadChildPage, {
+  const load = await pageLoader();
+  const entries = await collectPages(model, async (url) => withDatabases(job, await load.load(url)), {
     maxDepth: depthLimit(prefs),
     maxPages: MAX_PAGES,
-    onProgress: ({ done, title }) => announce(job, "reading", `Reading child page ${done}: ${title || "Untitled"}…`),
+    onProgress: ({ index, found, title }) => announce(job, "reading", `Loading child page ${index} of ${Math.max(index, found)}: ${title || "Untitled"}…`),
   });
+  await closeLoader();
   const ask = wantsPrompt(prefs);
   const base = datedFilename(model.title);
   if (prefs.fileStyle === "zip") {
@@ -419,7 +417,7 @@ async function main() {
     if (!extracted || extracted.ok === false) {
       throw new Error((extracted && extracted.error) || "Could not read this page.");
     }
-    const model = extracted.model;
+    const model = await withDatabases(job, extracted.model);
     const blocks = (model && model.blocks) || [];
     if (!model || (!model.title && blocks.length === 0)) {
       throw new Error("Could not read this page. Open a Notion page and try again.");
@@ -439,9 +437,11 @@ async function main() {
       }
       if (wantPdf) await savePdf(job, model, base);
     }
+    await closeLoader();
     await send({ type: "buildDone", jobId: job.id, message: savedMessage(wantPdf, wantWord) });
     window.close();
   } catch (error) {
+    await closeLoader().catch(() => {});
     let text = failText(error);
     if (wordSaved) text = `Word was saved. ${text}`;
     messageEl.textContent = text;
