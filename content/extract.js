@@ -136,7 +136,14 @@
       if (scroller) return scroller;
     }
     const all = Array.from(doc.querySelectorAll(".notion-scroller")).filter((el) => !inChrome(el));
-    return all[0] || null;
+    if (all[0]) return all[0];
+    // No Notion scroller class: use the content's nearest scrolling ancestor.
+    const view = viewOf(root);
+    for (let el = root && root.parentElement; el && view; el = el.parentElement) {
+      const overflow = view.getComputedStyle(el).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight + 4) return el;
+    }
+    return doc.scrollingElement || null;
   }
 
   function directBlocks(container) {
@@ -789,7 +796,7 @@
   }
 
   function databaseRowCount(block) {
-    return block.querySelectorAll(".notion-table-view-row, .notion-collection-item, .notion-list-item, .notion-board-card, .notion-gallery-card, [class*='list-item']").length;
+    return block.querySelectorAll(".notion-table-view-row, .notion-collection-item, .notion-list-item, .notion-board-card, .notion-gallery-card, [class*='list-item'], [role='row']").length;
   }
 
   // Notion renders database rows lazily. Scroll the database into view and
@@ -802,7 +809,7 @@
       // No layout.
     }
     const started = Date.now();
-    while (Date.now() - started < 1500 && databaseRowCount(block) === 0) await sleep(100);
+    while (Date.now() - started < 3000 && databaseRowCount(block) === 0) await sleep(100);
   }
 
   function databaseTitle(block) {
@@ -1089,18 +1096,55 @@
     }
   }
 
-  async function warmScroller(scroller) {
+  function blockCount(doc) {
+    return doc.querySelectorAll("[data-block-id]").length;
+  }
+
+  // Wait until Notion stops mounting blocks (count and height unchanged), up to maxMs.
+  async function waitForMount(doc, scroller, maxMs) {
+    const started = Date.now();
+    let count = blockCount(doc);
+    let height = scroller.scrollHeight;
+    let quiet = 0;
+    while (Date.now() - started < maxMs) {
+      await sleep(80);
+      const nextCount = blockCount(doc);
+      const nextHeight = scroller.scrollHeight;
+      if (nextCount === count && nextHeight === height) {
+        quiet += 1;
+        if (quiet >= 2) return;
+      } else {
+        quiet = 0;
+        count = nextCount;
+        height = nextHeight;
+      }
+    }
+  }
+
+  // Notion mounts blocks only near the visible area of a long page. Scroll
+  // top to bottom in steps, letting each part mount, until the page stops
+  // growing (cap: budgetMs). The extraction pass then reads every part.
+  async function warmScroller(scroller, budgetMs = 15000) {
     if (!scroller) return;
+    const doc = scroller.ownerDocument;
+    const started = Date.now();
     const max = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     scroller.scrollTop = 0;
-    for (let step = 0; step < 30 && scroller.scrollTop < max() - 2; step += 1) {
+    await waitForMount(doc, scroller, 600);
+    let stableAtBottom = 0;
+    while (Date.now() - started < budgetMs) {
       const previous = scroller.scrollTop;
-      scroller.scrollTop = Math.min(max(), previous + Math.max(320, scroller.clientHeight * 0.9));
-      await sleep(40);
-      if (scroller.scrollTop === previous) break;
+      scroller.scrollTop = Math.min(max(), previous + Math.max(320, scroller.clientHeight * 0.8));
+      await waitForMount(doc, scroller, 700);
+      if (scroller.scrollTop >= max() - 2) {
+        const before = scroller.scrollHeight;
+        await waitForMount(doc, scroller, 700);
+        if (scroller.scrollHeight === before) stableAtBottom += 1;
+        if (stableAtBottom >= 2) break;
+      }
     }
     scroller.scrollTop = 0;
-    await sleep(40);
+    await waitForMount(doc, scroller, 600);
   }
 
   async function extractFromDocument(doc, options) {
@@ -1120,23 +1164,32 @@
       if (opts.scrollPass) await warmScroller(scroller);
       const pieces = [];
       const seen = new Set();
-      const steps = opts.scrollPass ? 40 : 1;
+      const steps = opts.scrollPass ? 200 : 1;
+      const passStarted = Date.now();
       for (let step = 0; step < steps; step += 1) {
         for (const el of findTopBlocks(doc)) {
           const id = el.dataset ? el.dataset.blockId : "";
           if (id && seen.has(id)) continue;
           if (id) seen.add(id);
-          pieces.push(...asList(await extractBlock(el, opts, opened)));
+          // Remember where the block sits on the whole page, so blocks read
+          // at different scroll positions come out in page order.
+          const y = scroller && scroller.getBoundingClientRect
+            ? el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+            : pieces.length;
+          pieces.push({ y, order: pieces.length, items: asList(await extractBlock(el, opts, opened)) });
         }
         if (!opts.scrollPass || !scroller) break;
         const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         if (scroller.scrollTop >= max - 2) break;
+        if (Date.now() - passStarted > 20000) break;
         const previous = scroller.scrollTop;
-        scroller.scrollTop = Math.min(max, previous + Math.max(280, scroller.clientHeight * 0.85));
-        await sleep(50);
+        // Overlapping steps, and time for Notion to mount the next part.
+        scroller.scrollTop = Math.min(max, previous + Math.max(280, scroller.clientHeight * 0.6));
+        await waitForMount(doc, scroller, 700);
         if (scroller.scrollTop === previous) break;
       }
-      const blocks = groupLists(pieces);
+      pieces.sort((left, right) => (left.y - right.y) || (left.order - right.order));
+      const blocks = groupLists(pieces.flatMap((piece) => piece.items));
       const title = findTitle(doc);
       if (!title && blocks.length === 0) {
         throw new Error("Could not read this page. Open a Notion page and try again.");

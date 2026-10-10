@@ -1,0 +1,41 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><base href="https://www.notion.so/"><title>Lazy Long Page | Notion</title></head><body style="margin:0">
+<!-- Mimics Notion's lazy rendering: a block is mounted only when its slot is
+     near the visible area, and unmounted again when far away. -->
+<div class="notion-frame"><div class="notion-scroller" style="height:400px;overflow:auto">
+<h1 contenteditable="true">Lazy Long Page</h1>
+<div class="notion-page-content" id="content"></div>
+</div></div>
+<script>
+const content = document.getElementById("content");
+const scroller = document.querySelector(".notion-scroller");
+const N = 40;
+const slots = [];
+for (let i = 1; i <= N; i += 1) {
+  const slot = document.createElement("div");
+  slot.style.minHeight = "60px";
+  slot.dataset.index = String(i);
+  content.appendChild(slot);
+  slots.push(slot);
+}
+function render() {
+  const top = scroller.scrollTop - 200;
+  const bottom = scroller.scrollTop + scroller.clientHeight + 200;
+  for (const slot of slots) {
+    const y = slot.offsetTop;
+    const near = y + 60 >= top && y <= bottom;
+    const far = y + 60 < top - 1000 || y > bottom + 1000;
+    if (near && !slot.firstChild) {
+      setTimeout(() => {
+        if (slot.firstChild) return;
+        slot.innerHTML = `<div class="notion-selectable notion-text-block" data-block-id="lz${slot.dataset.index}"><div contenteditable="true">Lazy paragraph ${slot.dataset.index} of ${N}.</div></div>`;
+      }, 400);
+    } else if (far && slot.firstChild) {
+      slot.innerHTML = "";
+    }
+  }
+}
+scroller.addEventListener("scroll", render);
+// Also check on a timer (headless test runs may skip scroll events while fast-forwarding time).
+setInterval(render, 100);
+render();
+</script></body></html>
