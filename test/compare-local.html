@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- Dev-only: checks that every top-level block visible in a private snapshot
+     (test/fixtures/local-*.html, gitignored) shows up in the export text.
+     Usage: compare-local.html?fx=local-d -->
+<html><body><pre id="o">running</pre><script src="../content/extract.js"></script><script type="module">
+import { renderPrintDocument } from "../lib/html.js";
+import { normalizePrefs } from "../lib/prefs.js";
+const fx = new URLSearchParams(location.search).get("fx");
+const html = await (await fetch(`fixtures/${fx}.html`)).text();
+const f = document.createElement("iframe"); f.style.height = "700px"; document.body.appendChild(f);
+await new Promise((r) => { f.onload = r; f.srcdoc = html; });
+const d = f.contentDocument;
+const model = await NotionExportExtract.extractFromDocument(d, { scrollPass: false, expandToggles: false, settleMs: 0 });
+const out = new DOMParser().parseFromString(renderPrintDocument(model, normalizePrefs({}), ""), "text/html").body.textContent.replace(/\s+/g, " ");
+const root = d.querySelector(".notion-page-content") || d.body;
+const tops = [...root.querySelectorAll("[data-block-id]")].filter((b) => !b.parentElement.closest("[data-block-id]") || b.parentElement.closest("[data-block-id]") === root);
+const skip = /notion-(divider|button|collection_view|page)-block/;
+const missing = [];
+let checked = 0;
+for (const b of tops) {
+  const full = (b.innerText || "").replace(/[\u200b]/g, "").replace(/\s+/g, " ").trim();
+  if (!full || skip.test(b.className)) continue;
+  checked += 1;
+  // Word coverage: tables and columns print their words in a different order.
+  const words = full.split(" ").filter((w) => w.length > 2);
+  const found = words.filter((w) => out.includes(w)).length;
+  if (words.length && found / words.length < 0.95) missing.push(`${full.slice(0, 40)} (${found}/${words.length} words; not found: ${words.filter((w) => !out.includes(w)).join(" ")})`);
+}
+document.getElementById("o").textContent = JSON.stringify({ fx, topBlocks: tops.length, checked, missing, childPages: (model.childPages || []).map((c) => c.title) });
+</script></body></html>

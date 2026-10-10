@@ -10,7 +10,16 @@ const FIXTURE_BY_ID = {
 
 export async function loadFixturePage(url) {
   const id = (String(url).match(/[0-9a-f]{32}/i) || [""])[0].toLowerCase();
-  const name = FIXTURE_BY_ID[id];
+  let name = FIXTURE_BY_ID[id];
+  if (!name) {
+    // Optional local map for private snapshots (test/fixtures/local-index.json, gitignored).
+    try {
+      const local = await (await fetch(new URL("fixtures/local-index.json", import.meta.url))).json();
+      name = local[id];
+    } catch {
+      name = undefined;
+    }
+  }
   if (!name) throw new Error("The page did not load in time.");
   const html = await (await fetch(new URL(`fixtures/${name}.html`, import.meta.url))).text();
   const iframe = document.createElement("iframe");
