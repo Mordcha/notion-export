@@ -204,6 +204,31 @@
     return "";
   }
 
+  function findPageIcon(doc) {
+    const content = findContentRoot(doc);
+    const icons = Array.from(doc.querySelectorAll(".notion-record-icon, [class*='page-icon']")).filter((el) => {
+      return !inChrome(el) && (!content || !content.contains(el)) && !el.closest(".notion-sidebar, .notion-topbar");
+    });
+    for (const icon of icons) {
+      const img = icon.querySelector("img");
+      if (img && img.alt && img.alt.length <= 8) return img.alt;
+      const text = cleanText(icon.innerText || icon.textContent || "");
+      if (text && text.length <= 8) return text;
+    }
+    return "";
+  }
+
+  // Notion's page "Style" setting: Default (system sans), Serif, or Mono.
+  function pageFont(doc) {
+    const content = findContentRoot(doc);
+    const view = viewOf(content);
+    if (!content || !view) return "default";
+    const family = String(view.getComputedStyle(content).fontFamily || "").toLowerCase();
+    if (/mono|iawriter|nitti|menlo|courier|consolas/.test(family)) return "mono";
+    if (/lyon|georgia|serif/.test(family.replace(/sans-serif/g, ""))) return "serif";
+    return "default";
+  }
+
   async function waitForMain(doc, opts) {
     const timeoutMs = opts.timeoutMs ?? 15000;
     const started = Date.now();
@@ -376,6 +401,12 @@
       const kind = block.type;
       const items = [];
       while (index < blocks.length && blocks[index] && blocks[index].type === kind) {
+        const empty = !inlineText(blocks[index].inlines).trim() && !(blocks[index].children || []).length;
+        if (empty) {
+          // Notion keeps empty list blocks (and trailing placeholders); they printed as stray bullets.
+          index += 1;
+          continue;
+        }
         items.push({
           inlines: blocks[index].inlines || [],
           checked: kind === "todo" ? Boolean(blocks[index].checked) : null,
@@ -383,7 +414,7 @@
         });
         index += 1;
       }
-      out.push({ type: "list", ordered: kind === "numbered", todo: kind === "todo", items });
+      if (items.length) out.push({ type: "list", ordered: kind === "numbered", todo: kind === "todo", items });
     }
     return out;
   }
@@ -553,11 +584,15 @@
     return textInlines(cleanText(cell.innerText || ""));
   }
 
+  const CELL_SELECTOR = ".notion-table-cell, .notion-table-view-cell, .notion-table-view-header-cell, td, th, [role='cell'], [role='columnheader']";
+
   function cellsOf(row) {
-    const selector = ".notion-table-cell, .notion-table-view-cell, .notion-table-view-header-cell, td, th, [role='cell'], [role='columnheader']";
-    return Array.from(row.querySelectorAll(selector)).filter((cell) => {
+    return Array.from(row.querySelectorAll(CELL_SELECTOR)).filter((cell) => {
       const owner = cell.closest("tr, [role='row'], .notion-table-row, .notion-table-view-row, .notion-table-view-header-row");
-      return owner === row;
+      if (owner !== row) return false;
+      // A <td> often wraps a .notion-table-cell; count only the outer one.
+      const outer = cell.parentElement && cell.parentElement.closest(CELL_SELECTOR);
+      return !(outer && row.contains(outer) && outer !== cell);
     });
   }
 
@@ -582,13 +617,22 @@
   }
 
   function extractSimpleTable(block) {
-    const htmlTable = Array.from(block.querySelectorAll("table")).find((table) => closestBlock(table) === block);
-    if (htmlTable) {
-      const rows = Array.from(htmlTable.querySelectorAll("tr"));
-      return extractGrid(rows, false) || { type: "placeholder", text: "Table" };
-    }
-    const rows = Array.from(block.querySelectorAll(".notion-table-row, [role='row']")).filter((row) => closestBlock(row) === block || row.closest("[data-block-id]") === block);
-    return extractGrid(rows, false) || { type: "placeholder", text: "Table" };
+    // Each table row is its own Notion block (it has its own data-block-id),
+    // so a row belongs to this table when the nearest block *above* it is the table.
+    const ownsRow = (row) => closestBlock(row) === block || closestBlock(row.parentElement) === block;
+    const seen = new Set();
+    const rows = Array.from(block.querySelectorAll("tr, .notion-table-row, [role='row']")).filter((row) => {
+      if (!ownsRow(row)) return false;
+      if (row.parentElement && row.parentElement.closest("tr, .notion-table-row, [role='row']") && block.contains(row.parentElement.closest("tr, .notion-table-row, [role='row']"))) return false;
+      const id = row.dataset && row.dataset.blockId;
+      if (id) {
+        if (seen.has(id)) return false;
+        seen.add(id);
+      }
+      return true;
+    });
+    const header = rows.length > 0 && (rowLooksHeader(rows[0]) || /header/i.test(className(block)) || Boolean(block.querySelector("[class*='column-header'], [data-column-header='true']")));
+    return extractGrid(rows, header) || { type: "placeholder", text: "Table" };
   }
 
   function groupTitle(group) {
@@ -662,9 +706,23 @@
       const body = Array.from(view.querySelectorAll(".notion-table-view-row, .notion-collection-item")).filter((row) => row !== header && !(header && header.contains(row)));
       const gridRows = [];
       if (header) gridRows.push(header);
+      // A row can match twice (the .notion-collection-item wrapper and its inner
+      // .notion-table-view-row), and Notion can render the same record twice.
+      // Keep each row element once and each record id once.
+      const seenRows = new Set();
+      const seenIds = new Set();
       for (const row of body) {
         const inner = row.querySelector(".notion-table-view-row");
-        gridRows.push(inner && inner !== row ? inner : row);
+        const target = inner && inner !== row ? inner : row;
+        if (seenRows.has(target)) continue;
+        seenRows.add(target);
+        const holder = target.closest("[data-block-id]");
+        const id = holder && view.contains(holder) && holder !== block ? holder.dataset.blockId : "";
+        if (id) {
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+        }
+        gridRows.push(target);
       }
       const table = extractGrid(gridRows, Boolean(header));
       if (table && (table.headers.length || table.rows.length)) return table;
@@ -957,7 +1015,7 @@
       } catch {
         url = "";
       }
-      return { title: title || "Untitled", url, blocks };
+      return { title: title || "Untitled", url, blocks, icon: findPageIcon(doc), font: pageFont(doc) };
     } finally {
       for (const block of opened.reverse()) {
         if (isToggleOpen(block)) await clickToggle(block);
