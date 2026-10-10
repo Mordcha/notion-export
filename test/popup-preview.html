@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <!-- Dev-only: popup.html with stubbed chrome APIs and Settings open, for screenshots. -->
 <html><head><meta charset="utf-8"><script>
-const store = { settingsOpen: true };
+const store = { settingsOpen: true, toggles: { pdf: true, word: false, children: true }, preferences: { childDepth: "all" } };
 globalThis.chrome = {
   storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => Object.assign(store, o) }, session: { get: async () => ({}) }, onChanged: { addListener() {} } },
-  tabs: { query: async () => [{ id: 1, url: "https://www.notion.so/Workout-Plan-abc", title: "Workout Plan - Dallin's | Notion" }], sendMessage: async () => ({ ok: true, title: "Workout Plan - Dallin's" }) },
+  tabs: { query: async () => [{ id: 1, url: "https://www.notion.so/Workout-Plan-abc", title: "Project Hub | Notion" }], sendMessage: async () => ({ ok: true, title: "Project Hub", childCount: 3 }) },
   runtime: { sendMessage: async () => ({ ok: true }), onMessage: { addListener() {} }, getURL: (p) => "../" + p },
   scripting: { executeScript: async () => {} },
   downloads: { download: async () => 1 },
@@ -14,5 +14,7 @@ globalThis.chrome = {
 <script type="module">
 const html = await (await fetch("../popup/popup.html")).text();
 document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML.replace(/<script[\s\S]*?<\/script>/g, "");
-await import("../popup/popup.js");
+try { await import("../popup/popup.js"); } catch (e) { document.title = "ERR " + e; }
+window.addEventListener("error", (e) => { document.title = "ERR " + e.message; });
+window.addEventListener("unhandledrejection", (e) => { document.title = "REJ " + (e.reason && e.reason.stack); });
 </script></html>

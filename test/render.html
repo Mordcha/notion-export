@@ -8,9 +8,12 @@
 // headless Chrome --print-to-pdf (see test/render_fixtures.sh).
 import { renderPrintDocument } from "../lib/html.js";
 import { normalizePrefs } from "../lib/prefs.js";
+import { renderCombinedDocument } from "../lib/html.js";
+import { collectPages, depthLimit } from "../lib/children.js";
+import { loadFixturePage } from "./stub-loader.js";
 const q = new URLSearchParams(location.search);
 const fx = q.get("fx") || "workout";
-const prefs = normalizePrefs({ pageSize: q.get("size") || "letter", marginInches: Number(q.get("margin") || 0.6), wideTables: q.get("wide") || undefined });
+const prefs = normalizePrefs({ pageSize: q.get("size") || "letter", marginInches: Number(q.get("margin") || 0.6), wideTables: q.get("wide") || undefined, childDepth: q.get("depth") || "one" });
 const html = await (await fetch(`fixtures/${fx}.html`)).text();
 const iframe = document.createElement("iframe");
 iframe.style.cssText = "width:1000px;height:700px";
@@ -18,6 +21,12 @@ document.body.appendChild(iframe);
 await new Promise((r) => { iframe.onload = r; iframe.srcdoc = html; });
 const model = await NotionExportExtract.extractFromDocument(iframe.contentDocument, { scrollPass: false, expandToggles: false, settleMs: 0 });
 const css = await (await fetch("../print/print.css")).text();
-const out = renderPrintDocument(model, prefs, css);
+let out;
+if (q.get("children") === "1") {
+  const entries = await collectPages(model, loadFixturePage, { maxDepth: depthLimit(prefs) });
+  out = renderCombinedDocument(entries, prefs, css);
+} else {
+  out = renderPrintDocument(model, prefs, css);
+}
 document.open(); document.write(out); document.close();
 </script></body></html>

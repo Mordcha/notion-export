@@ -1,5 +1,7 @@
 import { buildDocx } from "../lib/docx.js";
-import { renderPrintDocument } from "../lib/html.js";
+import { renderCombinedDocument, renderPrintDocument } from "../lib/html.js";
+import { collectPages, combineForWord, depthLimit } from "../lib/children.js";
+import { loadFixturePage } from "./stub-loader.js";
 import { normalizePrefs, normalizeToggles } from "../lib/prefs.js";
 import { datedFilename, sanitizeFilename } from "../lib/text.js";
 import { isNotionUrl } from "../lib/url.js";
@@ -301,7 +303,9 @@ async function checkHtml() {
   check("keep heading wrapper", html.includes("keep-heading") && html.includes("H1 keep") && html.includes("Short para"));
   check("short class", html.includes('class="short"'));
   check("long paragraph can split", html.includes(`>${"x".repeat(2000)}<`) && !html.includes(`class="short">${"x".repeat(40)}`));
-  check("no forced page break", !/break-before:\s*page|page-break-before:\s*always/.test(html));
+  // Only child-page sections (v0.3.0) force a new page.
+  const forced = html.replace(/\.child-page\s*\{[^}]*\}/g, "");
+  check("no forced page break", !/break-before:\s*page|page-break-before:\s*always/.test(forced) && !html.includes('class="child-page'));
   check("page numbers off", !html.includes("@bottom-center"));
   const numbered = renderPrintDocument({
     title: "A4 sample",
@@ -442,6 +446,32 @@ async function checkLayoutFixes() {
   check("mono font", mono.font === "mono" && renderPrintDocument(mono, prefs, css).includes('class="font-mono"'));
 }
 
+// v0.3.0 child pages, with tab loading stubbed by test/stub-loader.js.
+async function checkChildren() {
+  const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const parent = await extractFixture("parent");
+  const links = parent.childPages || [];
+  check("child pages found in order", links.map((l) => l.title).join("|") === "Child A|Child B|Old Notes", JSON.stringify(links));
+  check("no mention or database row pages", !links.some((l) => /f{32}|e{32}/.test(l.url)));
+  check("toggle children default off", normalizeToggles({}).children === false && normalizeToggles({ children: true }).children === true);
+  check("child prefs defaults", normalizePrefs({}).childDepth === "one" && normalizePrefs({}).fileStyle === "combined");
+  check("depth limits", depthLimit(normalizePrefs({})) === 1 && depthLimit(normalizePrefs({ childDepth: "all" })) === 3);
+  const one = await collectPages(parent, loadFixturePage, { maxDepth: 1 });
+  check("one level", one.map((e) => e.title).join("|") === "Project Hub|Child A|Child B|Old Notes", one.map((e) => e.title));
+  check("failed page skipped with note", one[3].error && !one[3].model);
+  const all = await collectPages(parent, loadFixturePage, { maxDepth: 3 });
+  check("all levels depth-first", all.map((e) => `${e.depth}:${e.title}`).join("|") === "0:Project Hub|1:Child A|2:Grandchild A1|1:Child B|1:Old Notes", all.map((e) => `${e.depth}:${e.title}`));
+  const capped = await collectPages(parent, loadFixturePage, { maxDepth: 3, maxPages: 2 });
+  check("page cap", capped.length === 3 && capped[2].note === true, capped.map((e) => e.title));
+  const html = renderCombinedDocument(all, normalizePrefs({}), css);
+  check("combined: contents", html.includes('class="contents') && html.includes("Grandchild A1"));
+  check("combined: child sections", (html.match(/class="child-page/g) || []).length === 4);
+  check("combined: skip note", html.includes("Skipped: The page did not load in time."));
+  check("combined: new page per child", css.includes(".child-page") && /break-before:\s*page/.test(css));
+  const word = combineForWord(all);
+  check("word combined headings", word.blocks.filter((b) => b.type === "heading" && b.level === 1).length >= 4);
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -450,6 +480,7 @@ async function main() {
   await checkLoading();
   await checkHtml();
   await checkLayoutFixes();
+  await checkChildren();
   await checkDocx();
   finish();
 }
