@@ -120,11 +120,35 @@
     return "unknown";
   }
 
+  const VIEW_SELECTOR = ".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-calendar-view, .notion-list-view, .notion-timeline-view, [role='table'], [role='grid']";
+  // Full-page databases: roots widened from the title block to the page frame.
+  const widenedRoots = new WeakSet();
+
+  // On a database opened as its own page, Notion's
+  // .notion-collection_view_page-block holds only the title; the table and
+  // its rows sit beside it in the page frame (owner's Weigh-ins snapshot,
+  // 2026-10-09). Use the frame as the root so the view is found.
+  function fullPageDatabase(doc) {
+    const block = Array.from(doc.querySelectorAll(".notion-collection_view_page-block")).find((el) => !inChrome(el) && !el.closest(".notion-page-content"));
+    if (!block || block.querySelector(VIEW_SELECTOR)) return null;
+    let frame = block.closest(".notion-frame") || block.closest(".notion-scroller");
+    for (let el = block.parentElement; !frame && el; el = el.parentElement) {
+      if (el.querySelector(VIEW_SELECTOR)) frame = el;
+    }
+    frame = frame || doc.body;
+    return { titleBlock: block, frame };
+  }
+
   function findContentRoot(doc) {
     const pages = Array.from(doc.querySelectorAll(".notion-page-content")).filter((el) => {
       return !inChrome(el) && !el.closest(".notion-collection-item, .notion-board-card, .notion-gallery-card");
     });
     if (pages.length) return pages[0];
+    const full = fullPageDatabase(doc);
+    if (full) {
+      widenedRoots.add(full.frame);
+      return full.frame;
+    }
     const databases = Array.from(doc.querySelectorAll(".notion-collection_view_page-block, .notion-collection_view-block")).filter((el) => !inChrome(el));
     return databases[0] || null;
   }
@@ -169,7 +193,7 @@
   function findTopBlocks(doc) {
     const root = findContentRoot(doc);
     if (!root) return [];
-    if (blockKind(root) === "database") return [root];
+    if (blockKind(root) === "database" || widenedRoots.has(root)) return [root];
     const blocks = directBlocks(root);
     if (blocks.length) return blocks;
     if (root.querySelector(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-calendar-view, .notion-list-view")) {
@@ -186,6 +210,11 @@
   }
 
   function findTitle(doc) {
+    const full = fullPageDatabase(doc);
+    if (full) {
+      const text = cleanText(full.titleBlock.innerText || full.titleBlock.textContent || "");
+      if (text) return text;
+    }
     const content = findContentRoot(doc);
     const headings = Array.from(doc.querySelectorAll("h1")).filter((heading) => {
       return !inChrome(heading) && (!content || !content.contains(heading));
@@ -1022,6 +1051,12 @@
 
   async function extractBlock(block, opts, opened) {
     if (!block || !isVisible(block)) return null;
+    if (widenedRoots.has(block)) {
+      await prepareDatabase(block);
+      const table = extractDatabase(block);
+      if (table) return { ...table, dbTitle: "" };
+      return { type: "placeholder", text: "This database's rows could not be read." };
+    }
     const kind = blockKind(block);
     switch (kind) {
       case "skip":
