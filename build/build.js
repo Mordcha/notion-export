@@ -3,7 +3,7 @@ import { buildDocx } from "../lib/docx.js";
 import { renderCombinedDocument, renderPrintDocument } from "../lib/html.js";
 import { collectPages, combineForWord, depthLimit, MAX_PAGES, resolveChildDatabases } from "../lib/children.js";
 import { createChildLoader } from "../lib/child-loader.js";
-import { capModel } from "../lib/database.js";
+import { capModel, notesAsParagraphs } from "../lib/database.js";
 import { zipStore } from "../lib/zip.js";
 import { printTabToPdfBase64 } from "../lib/print-pdf.js";
 import { publishStatus } from "../lib/status.js";
@@ -233,7 +233,7 @@ async function saveFile(bytes, filename, mime, ask) {
 async function saveWord(job, model, base) {
   const ask = wantsPrompt(job.prefs);
   await announce(job, "word", "Saving Word…");
-  const bytes = await buildDocx(model, job.prefs || {});
+  const bytes = await buildDocx({ ...model, blocks: notesAsParagraphs(model.blocks) }, job.prefs || {});
   if (!bytes || bytes.byteLength < 64) throw new Error("The export was empty, so nothing was saved.");
   if (ask) await announce(job, "word", "Choose where to save the Word file.");
   await saveFile(bytes, downloadName(base, "docx"), DOCX_MIME, ask);
@@ -363,7 +363,7 @@ async function exportWithChildren(job, model, wantPdf, wantWord) {
       const name = datedFilename(entry.title);
       if (wantWord) {
         await announce(job, "word", `Building Word: ${entry.title}…`);
-        files.push({ name: uniqueName(`${name}.docx`, used), data: await buildDocx(entry.model, prefs) });
+        files.push({ name: uniqueName(`${name}.docx`, used), data: await buildDocx({ ...entry.model, blocks: notesAsParagraphs(entry.model.blocks) }, prefs) });
       }
       if (wantPdf) {
         await announce(job, "pdf", `Building PDF: ${entry.title}…`);
