@@ -1,6 +1,8 @@
 import { buildDocx } from "../lib/docx.js";
 import { renderCombinedDocument, renderPrintDocument } from "../lib/html.js";
-import { collectPages, combineForWord, depthLimit } from "../lib/children.js";
+import { collectPages, combineForWord, depthLimit, resolveChildDatabases } from "../lib/children.js";
+import { createChildLoader } from "../lib/child-loader.js";
+import { capDatabases, capModel } from "../lib/database.js";
 import { loadFixturePage } from "./stub-loader.js";
 import { normalizePrefs, normalizeToggles } from "../lib/prefs.js";
 import { datedFilename, sanitizeFilename } from "../lib/text.js";
@@ -11,7 +13,9 @@ const resultEl = document.getElementById("result");
 const failures = [];
 let finished = false;
 
+let checksRun = 0;
 function check(name, condition, detail) {
+  checksRun += 1;
   if (!condition) failures.push({ name, detail: detail == null ? "" : String(detail) });
 }
 
@@ -21,6 +25,7 @@ function finish(extra) {
   const payload = {
     ok: failures.length === 0 && !(extra && extra.length),
     id: chrome.runtime && chrome.runtime.id,
+    checks: checksRun,
     failures: failures.concat(extra || []),
   };
   resultEl.textContent = JSON.stringify(payload);
@@ -472,6 +477,98 @@ async function checkChildren() {
   check("word combined headings", word.blocks.filter((b) => b.type === "heading" && b.level === 1).length >= 4);
 }
 
+// v0.3.1 databases: first N rows, note, child databases, buttons.
+async function checkDatabases() {
+  const raw = await extractFixture("parent");
+  const flat = allBlocks(raw.blocks);
+  const lib = flat.find((b) => b.type === "table" && b.database && b.rows.length === 14);
+  check("inline database read", Boolean(lib), flat.filter((b) => b.type === "table").map((t) => t.rows.length));
+  check("database total from Count", lib && lib.total === 37, lib && lib.total);
+  check("button block skipped", !JSON.stringify(raw.blocks).includes("Add new project"));
+  const list = flat.find((b) => b.type === "table" && JSON.stringify(b).includes("Project 1"));
+  check("button text not in list titles", list && !JSON.stringify(list).includes("Reposition"), list && JSON.stringify(list.rows));
+  check("child database found", flat.some((b) => b.type === "childDatabase" && b.title === "Weigh-ins"));
+  check("database rows default 10", normalizePrefs({}).databaseRows === 10 && normalizePrefs({ databaseRows: "20" }).databaseRows === 20 && normalizePrefs({ databaseRows: 50 }).databaseRows === 10);
+  const tableOf = (list) => list.find((b) => b.type === "table");
+  const noteOf = (list) => (list.find((b) => b.note) || { inlines: [{ text: "" }] }).inlines[0].text;
+  const capped = capDatabases([lib], 10);
+  check("cut to 10 with total note", tableOf(capped).rows.length === 10 && noteOf(capped) === "Showing 10 of 37 rows");
+  check("database name shown", capped[0].type === "heading" && capped[0].inlines[0].text === "Exercise Library");
+  const noTotal = capDatabases([{ ...lib, total: null }], 5);
+  check("note without total", noteOf(noTotal) === "Showing first 5 rows");
+  const small = capDatabases([{ ...lib, rows: lib.rows.slice(0, 3), total: null }], 10);
+  check("no note when not cut", !small.some((b) => b.note));
+  const resolved = capModel(await resolveChildDatabases(raw, loadFixturePage), 5);
+  const rf = allBlocks(resolved.blocks);
+  const weigh = rf.find((b) => b.type === "table" && JSON.stringify(b).includes("2026-10-01"));
+  check("child database shown as table", weigh && weigh.rows.length === 5, weigh && weigh.rows.length);
+  check("child database note", rf.some((b) => b.note && b.inlines[0].text === "Showing first 5 rows"));
+  const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const html = renderPrintDocument(resolved, normalizePrefs({}), css);
+  check("note rendered", html.includes('class="note db-note') && html.includes("Showing 5 of 37 rows"));
+  const failed = await resolveChildDatabases({ blocks: [{ type: "childDatabase", title: "Gone", url: "https://www.notion.so/x-" + "d".repeat(32) }] }, loadFixturePage);
+  check("child database failure note", failed.blocks.some((b) => b.note && /Database not included/.test(b.inlines[0].text)));
+}
+
+// v0.3.1 loader: a fake browser where a page in a hidden tab never renders.
+function fakeBrowser({ rendersWhen }) {
+  const calls = { create: [], update: [], focus: [], remove: 0 };
+  const tab = { id: 7, url: "", status: "loading", visible: false, loadedAt: 0 };
+  const api = {
+    windows: {
+      create: async (opts) => {
+        calls.create.push(opts);
+        tab.url = opts.url; tab.status = "complete"; tab.loadedAt = Date.now();
+        tab.visible = opts.state !== "minimized" && opts.type === "popup";
+        return { id: 3, tabs: [{ id: tab.id }] };
+      },
+      update: async (id, opts) => { if (opts.focused) calls.focus.push(id); if (id === 3 && opts.focused) tab.nudged = true; },
+      remove: async () => { calls.remove += 1; },
+    },
+    tabs: {
+      update: async (id, opts) => { calls.update.push(opts.url); tab.url = opts.url; tab.loadedAt = Date.now(); },
+      get: async () => ({ id: tab.id, url: tab.url, status: tab.status }),
+      sendMessage: async (_id, message) => {
+        const rendered = rendersWhen(tab);
+        if (message.type === "ready") return { ok: true, ready: rendered, url: tab.url };
+        if (!rendered) return { ok: false, error: "still loading" };
+        return { ok: true, model: { title: tab.url.split("/").pop(), url: tab.url, blocks: [] } };
+      },
+    },
+    scripting: { executeScript: async () => {} },
+  };
+  return { api, calls, tab };
+}
+
+async function checkLoader() {
+  const urlA = "https://www.notion.so/A-" + "a".repeat(32);
+  const urlB = "https://www.notion.so/B-" + "b".repeat(32);
+  // Visible (unfocused) window renders: both pages load, one window reused.
+  const ok = fakeBrowser({ rendersWhen: (t) => t.visible });
+  const loader = createChildLoader(ok.api, { pollMs: 10, timeoutMs: 400, nudgeAfterMs: 1000, returnWindowId: 1 });
+  const a = await loader.load(urlA);
+  const b = await loader.load(urlB);
+  await loader.close();
+  check("loader: pages load in unfocused visible window", a && b && ok.calls.create.length === 1 && ok.calls.create[0].focused === false && ok.calls.create[0].type === "popup");
+  check("loader: one window reused, then closed", ok.calls.update.length === 1 && ok.calls.remove === 1);
+  // Hidden page that renders only after being brought to the front: nudge works, focus returns.
+  const shy = fakeBrowser({ rendersWhen: (t) => Boolean(t.nudged) });
+  const nudger = createChildLoader(shy.api, { pollMs: 10, timeoutMs: 600, nudgeAfterMs: 50, nudgeMs: 10, returnWindowId: 1 });
+  const c = await nudger.load(urlA);
+  await nudger.close();
+  check("loader: nudge renders a stalled page", Boolean(c) && shy.calls.focus.includes(3) && shy.calls.focus[shy.calls.focus.length - 1] === 1);
+  // Never renders (visibilityState stays hidden): skipped after the timeout.
+  const never = fakeBrowser({ rendersWhen: () => false });
+  const stuck = createChildLoader(never.api, { pollMs: 10, timeoutMs: 120, nudgeAfterMs: 40, nudgeMs: 5 });
+  let message = "";
+  try {
+    await stuck.load(urlA);
+  } catch (error) {
+    message = error.message;
+  }
+  check("loader: times out with skip message", message === "The page did not load in time.", message);
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -481,6 +578,8 @@ async function main() {
   await checkHtml();
   await checkLayoutFixes();
   await checkChildren();
+  await checkDatabases();
+  await checkLoader();
   await checkDocx();
   finish();
 }

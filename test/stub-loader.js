@@ -4,6 +4,7 @@ const FIXTURE_BY_ID = {
   ["a".repeat(32)]: "child-a",
   ["b".repeat(32)]: "child-b",
   ["c".repeat(32)]: "grandchild",
+  ["9".repeat(32)]: "childdb",
   // "d…d" (Old Notes) has no fixture: it stands for a page that fails to load.
 };
 

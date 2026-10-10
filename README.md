@@ -2,7 +2,7 @@
 
 Unpacked Manifest V3 extension for Brave and other Chromium browsers. It exports the Notion page you have open to PDF, Word, or both. It reads the rendered page in the browser. It does not use a Notion integration token, the Notion API, or a server.
 
-Version 0.3.0. For a plain-language guide, see [HOW-TO.md](HOW-TO.md). Chrome and Brave 131 or newer.
+Version 0.3.1. For a plain-language guide, see [HOW-TO.md](HOW-TO.md). Chrome and Brave 131 or newer.
 
 ## Load it in Brave
 
@@ -23,7 +23,9 @@ Word files are real `.docx` documents written in the extension (Office Open XML)
 
 ## What an export contains
 
-The export is the current page only: title, headings, paragraphs, lists, to-dos, toggles, callouts, quotes, code, simple tables, the visible database view, and loaded images. Child pages become links unless **Child pages** is ticked in the popup; then each sub-page (not inline mentions, not database row pages) is loaded in an inactive tab, read with the same extractor, and closed. Depth is one level or all levels (max 3 levels, 25 pages). Output is one combined file (contents list, each child on a new page, depth-first) or a .zip with one file per page. A page that does not load in 20 s is skipped with a note. Code: `lib/children.js`; tab loading in `build/build.js` (`loadChildPage`). Hidden database views are skipped. Comments, videos, embeds, forms, and unloaded synced blocks become a single placeholder line when that block is on the page.
+The export is the current page only: title, headings, paragraphs, lists, to-dos, toggles, callouts, quotes, code, simple tables, the visible database view, and loaded images. Child pages become links unless **Child pages** is ticked in the popup; then each sub-page (not inline mentions, not database row pages) is loaded in an inactive tab, read with the same extractor, and closed. Depth is one level or all levels (max 3 levels, 25 pages). Output is one combined file (contents list, each child on a new page, depth-first) or a .zip with one file per page. A page that does not load in 20 s is skipped with a note. Code: `lib/children.js`. Pages load in one small unfocused popup window that is reused and closed at the end (`lib/child-loader.js`); Notion does not render in hidden background tabs. A stalled page gets its window brought forward briefly, then focus returns to the export window.
+
+Databases (inline views and child databases) print as tables capped at the first 5/10/20 rows (Settings > Database rows, default 10) with a note such as "Showing 10 of 37 rows" (`lib/database.js`). Rows come from the page as rendered, so only rows Notion has drawn are available. Button blocks and button properties are left out. Hidden database views are skipped. Comments, videos, embeds, forms, and unloaded synced blocks become a single placeholder line when that block is on the page.
 
 Page size is Letter or A4. Margins are 0.6 in by default and can be set from 0.4 in to 1 in. Fonts follow the page’s Notion style: Default (system font such as Segoe UI), Serif, or Mono, at 11 pt (Mono 10 pt). Files are named with the page title and the date, for example `Workout Plan 2026-10-09.pdf`. Headers are off. Page numbers in the footer are off until you turn them on.
 
