@@ -321,3 +321,10 @@ hr.divider {
   font-style: italic;
   color: #6b4e12;
 }
+
+/* "Showing 10 of 37 rows" under a cut database table. */
+.db-note {
+  margin: -6pt 0 10pt;
+  font-size: 9.5pt;
+  color: #5e5a54;
+}

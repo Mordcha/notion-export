@@ -27,6 +27,7 @@
     ["notion-link_to_page-block", "alias"],
     ["notion-page-block", "child-page"],
     ["notion-breadcrumb-block", "skip"],
+    ["notion-button-block", "skip"],
     ["notion-table_of_contents-block", "toc"],
     ["notion-video-block", "video"],
     ["notion-audio-block", "audio"],
@@ -684,7 +685,7 @@
         if (grid && grid.rows.length + grid.headers.length > 0) return grid;
       }
     }
-    const asDatabase = extractDatabase(block);
+    const asDatabase = extractDatabaseInner(block);
     if (asDatabase) return asDatabase;
     return visibleTextFallback(block);
   }
@@ -705,10 +706,23 @@
     return first || "";
   }
 
+  // Text of an element without its buttons (button properties such as
+  // "Reposition" were printed in front of titles; inferred from the owner's PDF).
+  function textWithoutButtons(el) {
+    const copy = el.cloneNode(true);
+    for (const node of copy.querySelectorAll("[role='button'], button")) node.remove();
+    if (!el.isConnected || !el.ownerDocument.body) return copy.textContent || "";
+    copy.style.cssText = "position:absolute;left:-99999px;top:0";
+    el.ownerDocument.body.appendChild(copy);
+    const text = copy.innerText || copy.textContent || "";
+    copy.remove();
+    return text;
+  }
+
   function cardTitle(card) {
     const title = card.querySelector(".notion-board-card-title, .notion-gallery-card-title, [class*='card-title']");
-    if (title) return cleanText(title.innerText);
-    const lines = cleanText(card.innerText || "").split("\n").map((line) => line.trim()).filter(Boolean);
+    if (title) return cleanText(textWithoutButtons(title));
+    const lines = String(textWithoutButtons(card)).split("\n").map((line) => cleanText(line)).filter(Boolean);
     return lines[0] || "";
   }
 
@@ -722,7 +736,7 @@
         if (!card.contains(node)) continue;
         const labelEl = node.querySelector("[class*='label']");
         const label = labelEl ? cleanText(labelEl.innerText) : "";
-        const value = cleanText(node.innerText || "");
+        const value = cleanText(textWithoutButtons(node));
         if (!label || !value) continue;
         const cleaned = value.toLowerCase().startsWith(label.toLowerCase()) ? value.slice(label.length).trim() : value;
         props[label] = cleaned || value;
@@ -759,7 +773,53 @@
     return { type: "table", headers, rows };
   }
 
+  // Total row count when Notion shows one (a "Count" calculation, or
+  // aria-rowcount). Null when the page does not show it.
+  function databaseTotal(block) {
+    const grid = block.querySelector("[aria-rowcount]");
+    if (grid) {
+      const n = Number.parseInt(grid.getAttribute("aria-rowcount"), 10);
+      if (Number.isFinite(n) && n > 1) return n - 1;
+    }
+    for (const el of block.querySelectorAll("[class*='calculation'], [class*='footer'], [class*='count']")) {
+      const match = cleanText(el.innerText || el.textContent || "").match(/^(?:count|rows?)\s*([\d,]+)$/i);
+      if (match) return Number(match[1].replace(/,/g, ""));
+    }
+    return null;
+  }
+
+  function databaseRowCount(block) {
+    return block.querySelectorAll(".notion-table-view-row, .notion-collection-item, .notion-list-item, .notion-board-card, .notion-gallery-card, [class*='list-item']").length;
+  }
+
+  // Notion renders database rows lazily. Scroll the database into view and
+  // give its rows a moment to appear before reading them.
+  async function prepareDatabase(block) {
+    if (databaseRowCount(block) > 0) return;
+    try {
+      block.scrollIntoView({ block: "start" });
+    } catch {
+      // No layout.
+    }
+    const started = Date.now();
+    while (Date.now() - started < 1500 && databaseRowCount(block) === 0) await sleep(100);
+  }
+
+  function databaseTitle(block) {
+    const el = block.querySelector(".notion-collection-view-header, [class*='collection-title'], [class*='collection_view-title']");
+    return el ? cleanText(el.innerText || el.textContent || "").split("\n")[0] : "";
+  }
+
+  function markDatabase(table, block) {
+    if (!table) return table;
+    return { ...table, database: true, total: databaseTotal(block), dbTitle: databaseTitle(block) };
+  }
+
   function extractDatabase(block) {
+    return markDatabase(extractDatabaseInner(block), block);
+  }
+
+  function extractDatabaseInner(block) {
     const views = Array.from(block.querySelectorAll(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-calendar-view, .notion-list-view, .notion-timeline-view"));
     const visible = views.filter(isVisible);
     const view = visible[0] || views[0] || block;
@@ -1004,8 +1064,16 @@
         return extractColumns(block, opts, opened);
       case "column":
         return mapChildren(block, opts, opened);
-      case "database":
+      case "database": {
+        // A child database on a page shows only as a link; the export loads it separately.
+        if (className(block).includes("notion-collection_view_page-block") && !block.querySelector(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-list-view, .notion-calendar-view, .notion-timeline-view")) {
+          const card = extractLinkCard(block);
+          if (card.type === "linkCard") return { type: "childDatabase", title: card.title.replace(/^\W+/, "") || "Database", url: card.url || (block.dataset.blockId ? `https://www.notion.so/${block.dataset.blockId.replace(/-/g, "")}` : "") };
+          return card;
+        }
+        await prepareDatabase(block);
         return extractDatabase(block) || (isVisible(block) ? visibleTextFallback(block) : null);
+      }
       case "synced":
         return extractSynced(block, opts, opened);
       case "toc":
@@ -1121,8 +1189,10 @@
   if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage && !globalThis.__notionExportListener) {
     globalThis.__notionExportListener = true;
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (!message || (message.type !== "extract" && message.type !== "preview" && message.type !== "snapshot")) return undefined;
-      const run = message.type === "snapshot"
+      if (!message || !["extract", "preview", "snapshot", "ready"].includes(message.type)) return undefined;
+      const run = message.type === "ready"
+        ? Promise.resolve({ ok: true, ready: Boolean(findContentRoot(document)) && !visibleLoader(document), visibility: document.visibilityState, url: location.href })
+        : message.type === "snapshot"
         ? Promise.resolve({ ok: true, html: snapshotHtml(document) })
         : message.type === "preview"
         ? preview()
