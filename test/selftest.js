@@ -610,6 +610,25 @@ async function checkRealDom() {
   check("real: name on landscape sheet", /<div class="landscape"><h3>Workout Log<\/h3><table/.test(land));
 }
 
+// v0.3.4: a database opened as its own page (title block + sibling view).
+async function checkFullPageDatabase() {
+  const model = await extractFixture("fullpage-db");
+  const table = allBlocks(model.blocks).find((b) => b.type === "table");
+  check("full-page db: title", model.title === "Weigh-ins", model.title);
+  check("full-page db: rows read", table && table.rows.length === 3 && table.headers.length === 3, JSON.stringify(model.blocks).slice(0, 200));
+  check("full-page db: tabs not printed", !JSON.stringify(model.blocks).includes("Default view"));
+  const resolved = await resolveChildDatabases({ blocks: [{ type: "childDatabase", title: "Weigh-ins", url: "x" }] }, async () => model);
+  check("child db from full page", resolved.blocks.some((b) => b.type === "table" && b.rows.length === 3));
+  const empty = await extractFixture("fullpage-empty-db");
+  const emptyTable = capModel(empty, 10).blocks.find((b) => b.type === "table");
+  check("empty db: neutral note", emptyTable && emptyTable.rows.length === 0 && emptyTable.note === "This database has no rows yet.", JSON.stringify(empty.blocks).slice(0, 200));
+  const html = await (await fetch(chrome.runtime.getURL("test/fixtures/fullpage-db.html"))).text();
+  const iframe = await mount(html);
+  const snap = globalThis.NotionExportExtract.snapshotHtml(iframe.contentDocument);
+  iframe.remove();
+  check("snapshot has full-page db rows", snap.includes("189.5 lb") && snap.includes("notion-table-view") && !/<script/i.test(snap));
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -623,6 +642,7 @@ async function main() {
   await checkLoader();
   await checkLazy();
   await checkRealDom();
+  await checkFullPageDatabase();
   await checkDocx();
   finish();
 }
