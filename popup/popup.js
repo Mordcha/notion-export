@@ -162,6 +162,7 @@ const marginInput = document.getElementById("margin");
 const marginValue = document.getElementById("margin-value");
 const wideInput = document.getElementById("wideTables");
 const depthInput = document.getElementById("childDepth");
+const rowsInput = document.getElementById("databaseRows");
 const styleInput = document.getElementById("fileStyle");
 const numbersInput = document.getElementById("page-numbers");
 const askInput = document.getElementById("ask-where");
@@ -172,6 +173,7 @@ function applyPrefs(prefs) {
   marginValue.textContent = `${prefs.marginInches.toFixed(2)} in`;
   wideInput.value = prefs.wideTables;
   depthInput.value = prefs.childDepth;
+  rowsInput.value = String(prefs.databaseRows);
   styleInput.value = prefs.fileStyle;
   showChildCount();
   numbersInput.checked = prefs.pageNumbers === true;
@@ -185,6 +187,7 @@ async function persistPrefs() {
       marginInches: Number(marginInput.value),
       wideTables: wideInput.value,
       childDepth: depthInput.value,
+      databaseRows: Number(rowsInput.value),
       fileStyle: styleInput.value,
       pageNumbers: numbersInput.checked,
       askWhereToSave: askInput.checked,
@@ -199,7 +202,7 @@ async function persistPrefs() {
 marginInput.addEventListener("input", () => {
   marginValue.textContent = `${Number(marginInput.value).toFixed(2)} in`;
 });
-for (const input of [sizeInput, marginInput, wideInput, depthInput, styleInput, numbersInput, askInput]) {
+for (const input of [sizeInput, marginInput, wideInput, depthInput, styleInput, rowsInput, numbersInput, askInput]) {
   input.addEventListener("change", persistPrefs);
 }
 settingsEl.addEventListener("toggle", () => {
