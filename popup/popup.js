@@ -1,4 +1,5 @@
-import { loadToggles, saveToggles } from "../lib/prefs.js";
+import { loadPrefs, loadToggles, savePrefs, saveToggles } from "../lib/prefs.js";
+import { sanitizeFilename } from "../lib/text.js";
 import { isNotionUrl, pageTitleFromTab } from "../lib/url.js";
 
 const RECENT_MS = 20000;
@@ -123,9 +124,82 @@ exportBtn.addEventListener("click", async () => {
   }
 });
 
-document.getElementById("preferences").addEventListener("click", () => {
-  chrome.runtime.openOptionsPage();
+// Settings live in the popup and save on every change.
+const settingsEl = document.getElementById("settings");
+const savedEl = document.getElementById("saved");
+const sizeInput = document.getElementById("pageSize");
+const marginInput = document.getElementById("margin");
+const marginValue = document.getElementById("margin-value");
+const wideInput = document.getElementById("wideTables");
+const numbersInput = document.getElementById("page-numbers");
+const askInput = document.getElementById("ask-where");
+
+function applyPrefs(prefs) {
+  sizeInput.value = prefs.pageSize;
+  marginInput.value = prefs.marginInches.toFixed(2);
+  marginValue.textContent = `${prefs.marginInches.toFixed(2)} in`;
+  wideInput.value = prefs.wideTables;
+  numbersInput.checked = prefs.pageNumbers === true;
+  askInput.checked = prefs.askWhereToSave !== false;
+}
+
+async function persistPrefs() {
+  try {
+    const prefs = await savePrefs({
+      pageSize: sizeInput.value,
+      marginInches: Number(marginInput.value),
+      wideTables: wideInput.value,
+      pageNumbers: numbersInput.checked,
+      askWhereToSave: askInput.checked,
+    });
+    applyPrefs(prefs);
+    savedEl.textContent = "Saved";
+  } catch (error) {
+    savedEl.textContent = error && error.message ? error.message : "Could not save settings.";
+  }
+}
+
+marginInput.addEventListener("input", () => {
+  marginValue.textContent = `${Number(marginInput.value).toFixed(2)} in`;
 });
+for (const input of [sizeInput, marginInput, wideInput, numbersInput, askInput]) {
+  input.addEventListener("change", persistPrefs);
+}
+settingsEl.addEventListener("toggle", () => {
+  chrome.storage.local.set({ settingsOpen: settingsEl.open }).catch(() => {});
+});
+
+async function initSettings() {
+  applyPrefs(await loadPrefs());
+  const stored = await chrome.storage.local.get("settingsOpen");
+  if (stored && stored.settingsOpen) settingsEl.open = true;
+}
+
+// Saves the Notion page content (HTML only, scripts removed) for diagnosis.
+document.getElementById("snapshot").addEventListener("click", async () => {
+  if (!notion || !tabId) {
+    savedEl.textContent = "Open a Notion page first.";
+    return;
+  }
+  try {
+    let response;
+    try {
+      response = await chrome.tabs.sendMessage(tabId, { type: "snapshot" });
+    } catch {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["content/extract.js"] });
+      response = await chrome.tabs.sendMessage(tabId, { type: "snapshot" });
+    }
+    if (!response || !response.ok || !response.html) throw new Error("Could not read the page content.");
+    const url = `data:text/html;charset=utf-8,${encodeURIComponent(response.html)}`;
+    const title = (titleEl.textContent || "Notion page").slice(0, 60);
+    await chrome.downloads.download({ url, filename: `${sanitizeFilename(title)} debug snapshot.html`, saveAs: false });
+    savedEl.textContent = "Snapshot saved to Downloads.";
+  } catch (error) {
+    savedEl.textContent = error && error.message ? error.message : "Could not save the snapshot.";
+  }
+});
+
+initSettings().catch(() => {});
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message && message.type === "status") showStatus(message);

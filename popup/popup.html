@@ -15,7 +15,32 @@
   <p id="hint" class="hint" hidden>Choose PDF, Word, or both.</p>
   <button id="export" type="button" disabled>Export</button>
   <p id="status" class="status" role="status"></p>
-  <button id="preferences" type="button" class="link">Preferences</button>
+  <details id="settings">
+    <summary>Settings</summary>
+    <div class="settings">
+      <label class="row">Paper
+        <select id="pageSize">
+          <option value="letter">Letter</option>
+          <option value="a4">A4</option>
+        </select>
+      </label>
+      <label class="row">Margins
+        <span class="range"><input id="margin" type="range" min="0.4" max="1" step="0.05" value="0.6"><output id="margin-value">0.60 in</output></span>
+      </label>
+      <label class="row">Wide tables
+        <select id="wideTables">
+          <option value="shrink">Shrink to fit</option>
+          <option value="landscape">Landscape page</option>
+          <option value="asis">As is</option>
+        </select>
+      </label>
+      <label class="check"><input id="page-numbers" type="checkbox"> Page numbers</label>
+      <label class="check"><input id="ask-where" type="checkbox" checked> Ask where to save</label>
+      <p class="note">Fonts follow the page's Notion style. Files are named title + date. Changes save right away.</p>
+      <p id="saved" class="saved" role="status"></p>
+      <button id="snapshot" type="button" class="link small">Save debug snapshot</button>
+    </div>
+  </details>
   <script type="module" src="popup.js"></script>
 </body>
 </html>
