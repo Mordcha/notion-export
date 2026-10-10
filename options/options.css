@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.45 "Segoe UI", Calibri, sans-serif;
+  color: #1c1b19;
+  background: #f7f6f3;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 32px 20px 48px;
+}
+
+h1 {
+  margin: 0 0 20px;
+  font-size: 22px;
+}
+
+fieldset {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid #ddd8d0;
+  border-radius: 8px;
+}
+
+legend {
+  padding: 0 4px;
+}
+
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.margin,
+.numbers {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.margin input {
+  flex: 1;
+}
+
+.note {
+  margin: 8px 0;
+  color: #4e4a44;
+}
+
+.saved {
+  margin: 12px 0 0;
+  color: #1f6b4a;
+  font-weight: 650;
+}

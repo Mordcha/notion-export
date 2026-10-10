@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Notion Export",
+  "version": "0.1.1",
+  "description": "Export the open Notion page to PDF or Word with tighter margins and controlled page breaks.",
+  "minimum_chrome_version": "131",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx9En5VdOXh+FfODcUn1jWz9EzWUfH6zIqowfCLeLHo7gGjEJ47JN13UXcGCni/lqNLZR7yYz9DlKOo6oD0ujy/Z6g8rP0wEYhbRFs/uf0ehnZ4/iPOtDf3wmQdM4WjkBsY3IbnLXKK6liL3OkoTVbub+SW9K7NyDmB9HC+kF2oNuyAKv4ROaMf7U6u6YMZ+9U5pZTQTq+9eT6L7TbMBPpk0Uf+TJNiqLVPoOvhdq+rxfubWv926YMX1y7pfphyvuxRULXX+3WDj1GOgP1Z/6DQse7ssN3Ns1zZHORUWWOeZowv2s802AoPQhIWzR2Nj++saeXRDWBM+nVHpXw21sSQIDAQAB",
+  "action": {
+    "default_title": "Notion Export",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": ["storage", "downloads", "scripting", "activeTab", "tabs", "debugger"],
+  "host_permissions": [
+    "https://www.notion.so/*",
+    "https://notion.so/*",
+    "https://*.notion.site/*",
+    "https://notion.com/*",
+    "https://*.notion.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.notion.so/*",
+        "https://notion.so/*",
+        "https://*.notion.site/*",
+        "https://notion.com/*",
+        "https://*.notion.com/*"
+      ],
+      "js": ["content/extract.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

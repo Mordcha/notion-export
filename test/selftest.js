@@ -1,0 +1,397 @@
+import { buildDocx } from "../lib/docx.js";
+import { renderPrintDocument } from "../lib/html.js";
+import { normalizePrefs, normalizeToggles } from "../lib/prefs.js";
+import { sanitizeFilename } from "../lib/text.js";
+import { isNotionUrl } from "../lib/url.js";
+
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const resultEl = document.getElementById("result");
+const failures = [];
+let finished = false;
+
+function check(name, condition, detail) {
+  if (!condition) failures.push({ name, detail: detail == null ? "" : String(detail) });
+}
+
+function finish(extra) {
+  if (finished) return;
+  finished = true;
+  const payload = {
+    ok: failures.length === 0 && !(extra && extra.length),
+    id: chrome.runtime && chrome.runtime.id,
+    failures: failures.concat(extra || []),
+  };
+  resultEl.textContent = JSON.stringify(payload);
+  resultEl.dataset.done = "1";
+  resultEl.dataset.ok = payload.ok ? "1" : "0";
+}
+
+window.addEventListener("error", (event) => {
+  finish([{ name: "uncaught", detail: event.message || "error" }]);
+});
+
+function mount(html) {
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("title", "fixture");
+  document.body.appendChild(iframe);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("fixture did not load")), 5000);
+    iframe.onload = () => {
+      clearTimeout(timer);
+      resolve(iframe);
+    };
+    iframe.srcdoc = html;
+  });
+}
+
+function fixtureHtml() {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><base href="https://www.notion.so/"><title>Fixture Page | Notion</title></head><body>
+    <div class="notion-collection-item"><div class="notion-page-content"><div data-block-id="decoy">SHOULD_NOT_BE_ROOT</div></div></div>
+    <div class="notion-scroller" style="height:100px;overflow:auto"><div style="height:2400px">
+      <h1>Fixture Page</h1>
+      <div class="notion-page-content">
+        <div class="notion-header-block" data-block-id="h1"><div contenteditable="true">Section one</div></div>
+        <div class="notion-sub_header-block" data-block-id="h2"><div contenteditable="true">Section two</div></div>
+        <div class="notion-sub_sub_header-block" data-block-id="h3"><div contenteditable="true">Section three</div></div>
+        <div class="notion-text-block" data-block-id="body"><div contenteditable="true">Body paragraph</div></div>
+        <div class="notion-text-block" data-block-id="fmt"><div contenteditable="true">Start <strong>Bold</strong> <em>Italic</em> <u>Under</u> <s>Strike</s> <code>code</code> <a href="https://example.com/a">Link</a><span class="notion-comment">COMMENT_SECRET</span></div></div>
+        <div class="notion-bulleted_list-block" data-block-id="b1"><div contenteditable="true">Bullet one</div></div>
+        <div class="notion-bulleted_list-block" data-block-id="b2"><div contenteditable="true">Bullet two</div></div>
+        <div class="notion-numbered_list-block" data-block-id="n1"><div contenteditable="true">Number one</div></div>
+        <div class="notion-to_do-block" data-block-id="todo-1"><div role="checkbox" aria-checked="true"></div><div contenteditable="true">Done item</div></div>
+        <div class="notion-to_do-block" data-block-id="todo-2"><div role="checkbox" aria-checked="false"></div><div contenteditable="true">Open item</div></div>
+        <div class="notion-callout-block" data-block-id="call"><div contenteditable="true">Watch this</div></div>
+        <div class="notion-quote-block" data-block-id="quote"><div contenteditable="true">A quote</div></div>
+        <div class="notion-code-block" data-block-id="code"><div class="notion-code-language">JavaScript</div><pre><code>const n = 1;</code></pre></div>
+        <div class="notion-image-block" data-block-id="img"><img alt="dot" src="${PNG}"><figcaption>Dot caption</figcaption></div>
+        <div class="notion-table-block" data-block-id="table"><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></div>
+        <div class="notion-collection_view-block" data-block-id="db"><div class="notion-table-view">
+          <div class="notion-table-view-header-row" role="row"><div class="notion-table-view-header-cell" role="columnheader">Name</div><div class="notion-table-view-header-cell" role="columnheader">Status</div></div>
+          <div class="notion-table-view-row" role="row"><div class="notion-table-view-cell" role="cell"><div contenteditable="true">Alpha</div></div><div class="notion-table-view-cell" role="cell"><div contenteditable="true">Open</div></div><span>ROW_SECRET</span></div>
+        </div></div>
+        <div class="notion-collection_view-block" data-block-id="hidden-view">
+          <div class="notion-table-view" style="display:none"><div class="notion-table-view-row" role="row"><div class="notion-table-view-cell" role="cell">HIDDEN_VIEW_SECRET</div></div></div>
+          <div class="notion-gallery-view"><div class="notion-gallery-card"><div class="notion-gallery-card-title">Visible card</div></div></div>
+        </div>
+        <div class="notion-page-block" data-block-id="child-1"><a href="https://www.notion.so/child-page">Child title</a><div class="notion-page-content"><div class="notion-text-block" data-block-id="child-body"><div contenteditable="true">CHILD_SECRET</div></div></div></div>
+        <div class="notion-column_list-block" data-block-id="cols">
+          <div class="notion-column-block" data-block-id="col-l"><div class="notion-text-block" data-block-id="left"><div contenteditable="true">LEFT_COL</div></div></div>
+          <div class="notion-column-block" data-block-id="col-r"><div class="notion-text-block" data-block-id="right"><div contenteditable="true">RIGHT_COL</div></div></div>
+        </div>
+        <div class="notion-equation-block" data-block-id="eq"><span class="katex"><annotation>E=mc^2</annotation></span></div>
+        <div class="notion-embed-block" data-block-id="embed"><iframe src="https://example.com/embed"></iframe></div>
+        <div class="notion-video-block" data-block-id="video"></div>
+        <div class="notion-divider-block" data-block-id="divider"></div>
+        <div class="notion-transclusion_reference-block" data-block-id="sync"></div>
+        <div class="notion-toggle-block" data-block-id="toggle-1">
+          <div contenteditable="true">Details</div>
+          <div role="button" aria-expanded="false">Open</div>
+          <div class="notion-text-block" data-block-id="toggle-child" hidden><div contenteditable="true">TOGGLE_SECRET</div></div>
+        </div>
+      </div>
+    </div></div>
+  </body></html>`;
+}
+
+function wireToggle(doc) {
+  const block = doc.querySelector(".notion-toggle-block");
+  const button = block.querySelector("[role='button']");
+  const secret = block.querySelector("[data-block-id='toggle-child']");
+  button.addEventListener("click", () => {
+    const open = button.getAttribute("aria-expanded") === "true";
+    button.setAttribute("aria-expanded", open ? "false" : "true");
+    if (open) secret.setAttribute("hidden", "");
+    else secret.removeAttribute("hidden");
+  });
+}
+
+function flatText(value) {
+  return JSON.stringify(value).replace(/data:image\/[^"]+/g, "data:image");
+}
+
+function walk(blocks, visit) {
+  for (const block of blocks || []) {
+    visit(block);
+    if (block.children) walk(block.children, visit);
+    if (block.items) {
+      for (const item of block.items) walk(item.children, visit);
+    }
+  }
+}
+
+function checkUrls() {
+  const cases = [
+    ["https://www.notion.so/page", true],
+    ["https://notion.so/page", true],
+    ["https://foo.notion.site/page", true],
+    ["https://a.b.notion.site/x", true],
+    ["https://app.notion.com/p/riversideauthor/Fire-Blocking-Basics-3f09edbe4552819bb7f4f1d245946c50", true],
+    ["https://www.notion.com/p/page", true],
+    ["https://notion.com/p/page", true],
+    ["https://notion.site/page", false],
+    ["http://www.notion.so/page", false],
+    ["http://app.notion.com/p/page", false],
+    ["https://evilnotion.so/", false],
+    ["https://www.notion.so.evil.com/", false],
+    ["https://notion.so.evil.com/", false],
+    ["https://notnotion.site/", false],
+    ["https://evilnotion.com/", false],
+    ["https://notion.com.evil.com/", false],
+    ["", false],
+  ];
+  for (const [url, expected] of cases) {
+    check(`url ${url || "(empty)"}`, isNotionUrl(url) === expected, isNotionUrl(url));
+  }
+}
+
+function checkPrefs() {
+  const low = normalizePrefs({ marginInches: 0.2, pageNumbers: 1, pageSize: "nope" });
+  check("margin floor", low.marginInches === 0.4, low.marginInches);
+  check("page size fallback", low.pageSize === "letter");
+  check("page numbers only true", low.pageNumbers === false);
+  const high = normalizePrefs({ marginInches: 2, pageSize: "a4", pageNumbers: true });
+  check("margin ceiling", high.marginInches === 1);
+  check("a4 kept", high.pageSize === "a4");
+  check("page numbers on", high.pageNumbers === true);
+  check("ask where to save defaults on", normalizePrefs({}).askWhereToSave === true);
+  check("ask where to save can be off", normalizePrefs({ askWhereToSave: false }).askWhereToSave === false);
+  const toggles = normalizeToggles({ pdf: false, word: false });
+  check("one format stays on", toggles.pdf === true && toggles.word === false);
+  check("filename strips", sanitizeFilename("My: Page") === "My Page");
+  check("filename reserved", sanitizeFilename("CON") === "CON page");
+  check("filename empty", sanitizeFilename("   ") === "Untitled");
+  check("filename length", sanitizeFilename("a".repeat(100)).length === 80);
+}
+
+async function checkExtract() {
+  const iframe = await mount(fixtureHtml());
+  const doc = iframe.contentDocument;
+  wireToggle(doc);
+  const scroller = doc.querySelector(".notion-scroller");
+  scroller.scrollTop = 55;
+  const collapsed = await globalThis.NotionExportExtract.extractFromDocument(doc, {
+    timeoutMs: 3000,
+    settleMs: 0,
+    pollMs: 20,
+    scrollPass: true,
+    expandToggles: false,
+  });
+  check("scroll restored", scroller.scrollTop === 55, scroller.scrollTop);
+  check("title", collapsed.title === "Fixture Page", collapsed.title);
+  const collapsedText = flatText(collapsed);
+  check("no root decoy", !collapsedText.includes("SHOULD_NOT_BE_ROOT"));
+  check("no comment", !collapsedText.includes("COMMENT_SECRET"));
+  check("no child body", !collapsedText.includes("CHILD_SECRET"));
+  check("no row secret", !collapsedText.includes("ROW_SECRET"));
+  check("no hidden view", !collapsedText.includes("HIDDEN_VIEW_SECRET"));
+  check("collapsed marker data", collapsedText.includes("Details") && !collapsedText.includes("TOGGLE_SECRET"));
+  check("section one", collapsedText.includes("Section one"));
+  check("section two", collapsedText.includes("Section two"));
+  check("body", collapsedText.includes("Body paragraph"));
+  check("columns order", collapsedText.indexOf("LEFT_COL") !== -1 && collapsedText.indexOf("LEFT_COL") < collapsedText.indexOf("RIGHT_COL"));
+  check("visible card", collapsedText.includes("Visible card"));
+  check("child title", collapsedText.includes("Child title"));
+  check("equation", collapsedText.includes("E=mc^2"));
+  check("embed placeholder", collapsedText.includes("Embed"));
+  check("video placeholder", collapsedText.includes("Video"));
+  check("synced placeholder", collapsedText.includes("Synced block (content not loaded)"));
+
+  const headings = [];
+  const lists = [];
+  const found = {};
+  walk(collapsed.blocks, (block) => {
+    found[block.type] = true;
+    if (block.type === "heading") headings.push(block.level);
+    if (block.type === "list") lists.push(block);
+    if (block.type === "paragraph" && flatText(block.inlines).includes("Bold")) {
+      found.marks = true;
+      const marks = block.inlines || [];
+      check("bold", marks.some((run) => run.bold && run.text.includes("Bold")));
+      check("italic", marks.some((run) => run.italic && run.text.includes("Italic")));
+      check("underline", marks.some((run) => run.underline && run.text.includes("Under")));
+      check("strike", marks.some((run) => run.strike && run.text.includes("Strike")));
+      check("inline code", marks.some((run) => run.code && run.text.includes("code")));
+      check("link", marks.some((run) => run.href && run.href.includes("https://example.com/a") && run.text.includes("Link")));
+    }
+    if (block.type === "code") {
+      check("code language", block.language === "JavaScript", block.language);
+      check("code text", (block.text || "").includes("const n = 1"));
+    }
+    if (block.type === "image") {
+      check("image data", String(block.dataUrl || "").startsWith("data:image/png"));
+      check("caption", flatText(block.caption).includes("Dot caption"));
+    }
+    if (block.type === "table" && (block.headers || []).length && flatText(block.headers).includes("Name")) {
+      found.database = true;
+      check("database header", flatText(block.headers).includes("Status"));
+      check("database row", flatText(block.rows).includes("Alpha") && flatText(block.rows).includes("Open"));
+    }
+    if (block.type === "table" && flatText(block.headers || []).includes("\"A\"")) {
+      found.simpleTable = true;
+      check("simple table", flatText(block.rows).includes("1") && flatText(block.rows).includes("2"));
+    }
+    if (block.type === "callout") check("callout", flatText(block).includes("Watch this"));
+    if (block.type === "quote") check("quote", flatText(block).includes("A quote"));
+    if (block.type === "toggle") check("toggle collapsed", block.collapsed === true, block.collapsed);
+    if (block.type === "linkCard") check("child link", block.title === "Child title" && String(block.url || "").includes("child-page"), flatText(block));
+  });
+  check("heading levels", headings.join(",") === "1,2,3", headings.join(","));
+  for (const kind of ["callout", "quote", "code", "image", "divider", "toggle", "linkCard", "marks", "database", "simpleTable"]) {
+    check(`found ${kind}`, Boolean(found[kind]), Object.keys(found).join(","));
+  }
+  const bullets = lists.find((list) => !list.ordered && !list.todo);
+  const numbers = lists.find((list) => list.ordered);
+  const todos = lists.find((list) => list.todo);
+  check("bullets", bullets && bullets.items.length === 2, bullets && bullets.items.length);
+  check("numbers", numbers && numbers.items.length === 1);
+  check("todos", todos && todos.items.length === 2 && todos.items[0].checked === true && todos.items[1].checked === false, flatText(todos));
+
+  const button = doc.querySelector(".notion-toggle-block [role='button']");
+  const expanded = await globalThis.NotionExportExtract.extractFromDocument(doc, {
+    timeoutMs: 3000,
+    settleMs: 0,
+    pollMs: 20,
+    scrollPass: false,
+    expandToggles: true,
+  });
+  const expandedText = flatText(expanded);
+  check("toggle expanded", expandedText.includes("TOGGLE_SECRET"));
+  check("toggle restored", button.getAttribute("aria-expanded") === "false", button.getAttribute("aria-expanded"));
+  check("toggle child hidden again", doc.querySelector("[data-block-id='toggle-child']").hasAttribute("hidden"));
+  return collapsed;
+}
+
+async function checkLoading() {
+  const iframe = await mount(`<!DOCTYPE html><html><head><title>Loading | Notion</title></head><body><div class="notion-loading-spinner" style="display:block"></div></body></html>`);
+  let message = "";
+  try {
+    await globalThis.NotionExportExtract.extractFromDocument(iframe.contentDocument, {
+      timeoutMs: 200,
+      settleMs: 0,
+      pollMs: 20,
+      scrollPass: false,
+      expandToggles: false,
+    });
+  } catch (error) {
+    message = error.message || "";
+  }
+  check("still loading", message.includes("still loading"), message);
+}
+
+async function checkHtml() {
+  const css = await (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+  const prefs = { pageSize: "letter", marginInches: 0.6, pageNumbers: false };
+  const html = renderPrintDocument({
+    title: "Sample",
+    blocks: [
+      { type: "heading", level: 1, inlines: [{ text: "H1 keep" }] },
+      { type: "paragraph", inlines: [{ text: "Short para" }] },
+      { type: "paragraph", inlines: [{ text: "x".repeat(2000) }] },
+      { type: "heading", level: 1, inlines: [{ text: "Second H1" }] },
+      { type: "paragraph", inlines: [{ text: "After second" }] },
+    ],
+  }, prefs, css);
+  check("letter margin", html.includes("margin: 0.60in"));
+  check("letter size", html.includes("size: letter"));
+  check("orphans", html.includes("orphans: 3") && html.includes("widows: 3"));
+  check("keep heading wrapper", html.includes("keep-heading") && html.includes("H1 keep") && html.includes("Short para"));
+  check("short class", html.includes('class="short"'));
+  check("long paragraph can split", html.includes(`>${"x".repeat(2000)}<`) && !html.includes(`class="short">${"x".repeat(40)}`));
+  check("no forced page break", !/break-before:\s*page|page-break-before:\s*always/.test(html));
+  check("page numbers off", !html.includes("@bottom-center"));
+  const numbered = renderPrintDocument({
+    title: "A4 sample",
+    blocks: [{ type: "paragraph", inlines: [{ text: "Page" }] }],
+  }, { pageSize: "a4", marginInches: 0.4, pageNumbers: true }, css);
+  check("a4 size", numbered.includes("size: A4"));
+  check("narrow margin", numbered.includes("margin: 0.40in"));
+  check("page numbers on", numbered.includes("@bottom-center") && numbered.includes("counter(page)"));
+}
+
+function latin1(bytes) {
+  let text = "";
+  const size = 0x8000;
+  for (let index = 0; index < bytes.length; index += size) {
+    text += String.fromCharCode(...bytes.subarray(index, index + size));
+  }
+  return text;
+}
+
+async function checkDocx() {
+  const prefs = { pageSize: "letter", marginInches: 0.6, pageNumbers: false };
+  const bytes = await buildDocx({
+    title: "Doc title",
+    blocks: [
+      { type: "heading", level: 1, inlines: [{ text: "Kept heading" }] },
+      { type: "paragraph", inlines: [{ text: "Short paragraph" }] },
+      {
+        type: "table",
+        headers: [[{ text: "Name" }], [{ text: "Status" }]],
+        rows: [[[{ text: "Alpha" }], [{ text: "Open" }]]],
+      },
+      {
+        type: "image",
+        dataUrl: PNG,
+        width: 5000,
+        height: 100,
+        alt: "wide",
+        caption: [{ text: "cap" }],
+      },
+      {
+        type: "list",
+        ordered: true,
+        items: [
+          { inlines: [{ text: "One" }], children: [] },
+          {
+            inlines: [{ text: "Two" }],
+            children: [{
+              type: "list",
+              ordered: true,
+              items: [{ inlines: [{ text: "Two A" }], children: [] }],
+            }],
+          },
+          { inlines: [{ text: "Three" }], children: [] },
+        ],
+      },
+    ],
+  }, prefs);
+  check("docx bytes", bytes && bytes[0] === 0x50 && bytes[1] === 0x4b, bytes && bytes.length);
+  const xml = latin1(bytes);
+  check("keepNext", xml.includes("<w:keepNext/>"));
+  check("keepLines", xml.includes("<w:keepLines/>"));
+  check("tblHeader", xml.includes("<w:tblHeader/>"));
+  check("cantSplit", xml.includes("<w:cantSplit/>"));
+  check("heading style", xml.includes('w:val="Heading1"'));
+  check("letter margin twips", xml.includes('w:left="864"'));
+  check("no page break before", !xml.includes("pageBreakBefore"));
+  check("no secrets", !xml.includes("CHILD_SECRET") && !xml.includes("ROW_SECRET"));
+  const extents = Array.from(xml.matchAll(/cx="(\d+)"/g)).map((match) => Number(match[1]));
+  check("image scaled", extents.length > 0 && extents.every((value) => value < 8000000 && value > 100000), extents.join(","));
+  const parentIds = (xml.match(/<w:numId w:val="2"\/>/g) || []).length;
+  const nestedIds = (xml.match(/<w:numId w:val="3"\/>/g) || []).length;
+  check("ordered list restarts per list", parentIds === 3 && nestedIds === 1, `${parentIds} / ${nestedIds}`);
+
+  const a4 = latin1(await buildDocx({
+    title: "A4",
+    blocks: [{ type: "paragraph", inlines: [{ text: "Margin" }] }],
+  }, { pageSize: "a4", marginInches: 0.4, pageNumbers: true }));
+  check("a4 page", a4.includes('w:w="11906"') && a4.includes('w:h="16838"'));
+  check("narrow twips", a4.includes('w:left="576"'));
+  check("page field", a4.includes("PAGE") && a4.includes("footer1.xml"));
+}
+
+async function main() {
+  check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
+  checkUrls();
+  checkPrefs();
+  await checkExtract();
+  await checkLoading();
+  await checkHtml();
+  await checkDocx();
+  finish();
+}
+
+main().catch((error) => {
+  failures.push({ name: "main", detail: error && error.stack ? error.stack : String(error) });
+  finish();
+});

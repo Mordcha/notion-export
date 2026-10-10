@@ -1,0 +1,992 @@
+(() => {
+  const CLASS_TYPES = [
+    ["notion-sub_sub_header-block", "h3"],
+    ["notion-sub_header-block", "h2"],
+    ["notion-header-block", "h1"],
+    ["notion-text-block", "paragraph"],
+    ["notion-bulleted_list-block", "bullet"],
+    ["notion-numbered_list-block", "numbered"],
+    ["notion-to_do-block", "todo"],
+    ["notion-toggle-block", "toggle"],
+    ["notion-callout-block", "callout"],
+    ["notion-quote-block", "quote"],
+    ["notion-code-block", "code"],
+    ["notion-table-block", "simple-table"],
+    ["notion-image-block", "image"],
+    ["notion-bookmark-block", "bookmark"],
+    ["notion-equation-block", "equation"],
+    ["notion-divider-block", "divider"],
+    ["notion-column_list-block", "columns"],
+    ["notion-column-block", "column"],
+    ["notion-collection_view_page-block", "database"],
+    ["notion-collection_view-block", "database"],
+    ["notion-transclusion_container-block", "synced"],
+    ["notion-transclusion_reference-block", "synced"],
+    ["notion-synced_block-block", "synced"],
+    ["notion-alias-block", "alias"],
+    ["notion-link_to_page-block", "alias"],
+    ["notion-page-block", "child-page"],
+    ["notion-breadcrumb-block", "skip"],
+    ["notion-table_of_contents-block", "toc"],
+    ["notion-video-block", "video"],
+    ["notion-audio-block", "audio"],
+    ["notion-file-block", "file"],
+    ["notion-pdf-block", "file"],
+    ["notion-form-block", "form"],
+    ["notion-typeform-block", "form"],
+    ["notion-embed-block", "embed"],
+    ["notion-tweet-block", "embed"],
+    ["notion-maps-block", "embed"],
+    ["notion-drive-block", "embed"],
+    ["notion-figma-block", "embed"],
+    ["notion-loom-block", "embed"],
+    ["notion-codepen-block", "embed"],
+    ["notion-gist-block", "embed"],
+  ];
+
+  const SKIP_SELECTOR = [
+    ".notion-comment",
+    ".notion-comments",
+    ".notion-discussion",
+    ".notion-topbar",
+    ".notion-sidebar",
+    ".notion-overlay-container",
+    ".notion-peek-renderer",
+    ".notion-selectable-halo",
+    ".notion-drag-handle",
+    "[class*='discussion-']",
+    "[class*='drag-handle']",
+    "[class*='hover-menu']",
+  ].join(",");
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function className(el) {
+    if (!el) return "";
+    if (typeof el.className === "string") return el.className;
+    if (el.classList) return Array.from(el.classList).join(" ");
+    return "";
+  }
+
+  function hasClass(el, name) {
+    return className(el).split(/\s+/).includes(name);
+  }
+
+  function cleanText(value) {
+    return String(value || "")
+      .replace(/[\u200b\u200c\u200d\ufeff]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function keepSpaces(value) {
+    return String(value || "").replace(/[\u200b\u200c\u200d\ufeff]/g, "");
+  }
+
+  function inChrome(el) {
+    return Boolean(el && el.closest && el.closest(".notion-peek-renderer, .notion-overlay-container, .notion-sidebar, .notion-topbar"));
+  }
+
+  function viewOf(el) {
+    return el && el.ownerDocument && el.ownerDocument.defaultView;
+  }
+
+  function isVisible(el) {
+    if (!el) return false;
+    if (el.hasAttribute && el.hasAttribute("hidden")) return false;
+    const view = viewOf(el);
+    if (!view || !view.getComputedStyle) return true;
+    const style = view.getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden";
+  }
+
+  function closestBlock(el) {
+    let current = el;
+    while (current) {
+      if (current.dataset && current.dataset.blockId) return current;
+      current = current.parentElement;
+    }
+    return null;
+  }
+
+  function blockKind(el) {
+    const name = className(el);
+    for (const [marker, kind] of CLASS_TYPES) {
+      if (name.includes(marker)) return kind;
+    }
+    return "unknown";
+  }
+
+  function findContentRoot(doc) {
+    const pages = Array.from(doc.querySelectorAll(".notion-page-content")).filter((el) => {
+      return !inChrome(el) && !el.closest(".notion-collection-item, .notion-board-card, .notion-gallery-card");
+    });
+    if (pages.length) return pages[0];
+    const databases = Array.from(doc.querySelectorAll(".notion-collection_view_page-block, .notion-collection_view-block")).filter((el) => !inChrome(el));
+    return databases[0] || null;
+  }
+
+  function findScroller(doc) {
+    const root = findContentRoot(doc);
+    if (root) {
+      const scroller = root.closest(".notion-scroller");
+      if (scroller) return scroller;
+    }
+    const all = Array.from(doc.querySelectorAll(".notion-scroller")).filter((el) => !inChrome(el));
+    return all[0] || null;
+  }
+
+  function directBlocks(container) {
+    if (!container) return [];
+    const blocks = [];
+    for (const el of container.querySelectorAll("[data-block-id]")) {
+      if (el === container) continue;
+      const parent = closestBlock(el.parentElement);
+      if (!parent || !container.contains(parent)) blocks.push(el);
+    }
+    return blocks;
+  }
+
+  function childBlocks(block) {
+    const blocks = [];
+    for (const el of block.querySelectorAll("[data-block-id]")) {
+      if (el === block) continue;
+      if (closestBlock(el.parentElement) === block) blocks.push(el);
+    }
+    return blocks;
+  }
+
+  function findTopBlocks(doc) {
+    const root = findContentRoot(doc);
+    if (!root) return [];
+    if (blockKind(root) === "database") return [root];
+    const blocks = directBlocks(root);
+    if (blocks.length) return blocks;
+    if (root.querySelector(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-calendar-view, .notion-list-view")) {
+      return [root];
+    }
+    return [];
+  }
+
+  function visibleLoader(doc) {
+    for (const node of doc.querySelectorAll(".notion-spinner, .notion-loading-spinner, .loading-spinner")) {
+      if (!inChrome(node) && isVisible(node)) return true;
+    }
+    return false;
+  }
+
+  function findTitle(doc) {
+    const content = findContentRoot(doc);
+    const headings = Array.from(doc.querySelectorAll("h1")).filter((heading) => {
+      return !inChrome(heading) && (!content || !content.contains(heading));
+    });
+    for (const heading of headings) {
+      const text = cleanText(heading.innerText || heading.textContent || "");
+      if (text && text.toLowerCase() !== "notion") return text;
+    }
+    const placeholders = Array.from(doc.querySelectorAll("[data-placeholder='Untitled'], [placeholder='Untitled']")).filter((el) => {
+      return !inChrome(el) && (!content || !content.contains(el));
+    });
+    for (const el of placeholders) {
+      const text = cleanText(el.innerText || "");
+      if (text) return text;
+    }
+    let fromDocument = "";
+    try {
+      fromDocument = doc.title || "";
+    } catch {
+      fromDocument = "";
+    }
+    fromDocument = fromDocument.replace(/\s*[|\u2013\u2014-]\s*Notion\s*$/i, "").trim();
+    if (fromDocument && fromDocument.toLowerCase() !== "notion") return fromDocument;
+    return "";
+  }
+
+  async function waitForMain(doc, opts) {
+    const timeoutMs = opts.timeoutMs ?? 15000;
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (findContentRoot(doc) && !visibleLoader(doc)) {
+        if (opts.settleMs) await sleep(opts.settleMs);
+        return;
+      }
+      await sleep(opts.pollMs ?? 150);
+    }
+    if (findContentRoot(doc)) return;
+    throw new Error("The page is still loading. Wait for the content to appear and try again.");
+  }
+
+  function absUrl(href, doc) {
+    try {
+      return new URL(href, doc.baseURI || "https://www.notion.so/").href;
+    } catch {
+      return href || "";
+    }
+  }
+
+  function skipped(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.matches && el.matches(SKIP_SELECTOR)) return true;
+    return false;
+  }
+
+  function weightOf(style) {
+    if (!style) return 400;
+    if (style.fontWeight === "bold") return 700;
+    const value = Number.parseInt(style.fontWeight, 10);
+    return Number.isFinite(value) ? value : 400;
+  }
+
+  function ownMark(el, root, test) {
+    let current = el;
+    while (current && current !== root) {
+      if (test(current)) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  function marksFor(el, root) {
+    const view = viewOf(el);
+    const style = view ? view.getComputedStyle(el) : null;
+    const base = view ? view.getComputedStyle(root) : null;
+    const decoration = style ? `${style.textDecorationLine || ""} ${style.textDecoration || ""}` : "";
+    const baseDecoration = base ? `${base.textDecorationLine || ""} ${base.textDecoration || ""}` : "";
+    let href = null;
+    let code = false;
+    let current = el;
+    while (current && current !== root.parentElement) {
+      if (current.tagName === "A") {
+        const value = current.getAttribute("href");
+        if (value) href = absUrl(value, el.ownerDocument);
+      }
+      if (current.tagName === "CODE" || hasClass(current, "notion-inline-code")) code = true;
+      if (current === root) break;
+      current = current.parentElement;
+    }
+    const bold = ownMark(el, root, (node) => {
+      const inline = node.getAttribute && node.getAttribute("style");
+      return node.tagName === "B" || node.tagName === "STRONG" || (inline && /font-weight:\s*(bold|[6-9]00)/i.test(inline));
+    }) || (style && base && weightOf(style) >= 600 && weightOf(base) < 600);
+    const italic = ownMark(el, root, (node) => {
+      const inline = node.getAttribute && node.getAttribute("style");
+      return node.tagName === "I" || node.tagName === "EM" || (inline && /font-style:\s*italic/i.test(inline));
+    }) || (style && base && style.fontStyle === "italic" && base.fontStyle !== "italic");
+    const strike = ownMark(el, root, (node) => {
+      const inline = (node.getAttribute && node.getAttribute("style")) || "";
+      return node.tagName === "S" || node.tagName === "DEL" || /line-through/i.test(inline);
+    }) || (/line-through/.test(decoration) && !/line-through/.test(baseDecoration));
+    const underline = ownMark(el, root, (node) => {
+      const inline = (node.getAttribute && node.getAttribute("style")) || "";
+      return node.tagName === "U" || /text-decoration:[^;]*underline/i.test(inline) || /border-bottom:\s*[^;]*solid/i.test(inline);
+    }) || (/underline/.test(decoration) && !/underline/.test(baseDecoration));
+    return { bold: Boolean(bold), italic: Boolean(italic), underline: Boolean(underline), strike: Boolean(strike), code, href };
+  }
+
+  function mergeRuns(runs) {
+    const merged = [];
+    for (const run of runs) {
+      if (!run || !run.text) continue;
+      const previous = merged[merged.length - 1];
+      const same = previous
+        && previous.bold === run.bold
+        && previous.italic === run.italic
+        && previous.underline === run.underline
+        && previous.strike === run.strike
+        && previous.code === run.code
+        && previous.href === run.href;
+      if (same) previous.text += run.text;
+      else merged.push({ ...run });
+    }
+    return merged;
+  }
+
+  function extractInlines(root, block) {
+    if (!root) return [];
+    const runs = [];
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const text = keepSpaces(node.nodeValue || "");
+        if (!text) return;
+        runs.push({ text, ...marksFor(node.parentElement || root, root) });
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.dataset && node.dataset.blockId && node !== block) return;
+      if (skipped(node)) return;
+      const tag = node.tagName;
+      if (tag === "STYLE" || tag === "SCRIPT" || tag === "SVG" || tag === "NOSCRIPT") return;
+      if (tag === "BR") {
+        runs.push({ text: "\n" });
+        return;
+      }
+      if (tag === "IMG" && hasClass(node, "notion-emoji")) {
+        if (node.alt) runs.push({ text: node.alt, ...marksFor(node, root) });
+        return;
+      }
+      if (node.classList && (node.classList.contains("katex") || node.classList.contains("notion-text-equation"))) {
+        const annotation = node.querySelector("annotation");
+        const text = cleanText((annotation && annotation.textContent) || node.getAttribute("aria-label") || "");
+        if (text) runs.push({ text, ...marksFor(node, root) });
+        return;
+      }
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(root);
+    return mergeRuns(runs);
+  }
+
+  function ownEditable(block) {
+    const nodes = block.querySelectorAll("[contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only']");
+    for (const node of nodes) {
+      if (closestBlock(node) === block) return node;
+    }
+    return null;
+  }
+
+  function inlineText(inlines) {
+    return (inlines || []).map((run) => run.text || "").join("");
+  }
+
+  function textInlines(text) {
+    const value = keepSpaces(text);
+    return value ? [{ text: value }] : [];
+  }
+
+  function asList(part) {
+    if (!part) return [];
+    const list = Array.isArray(part) ? part.flat() : [part];
+    return list.filter(Boolean);
+  }
+
+  function groupLists(blocks) {
+    const out = [];
+    let index = 0;
+    const kinds = new Set(["bullet", "numbered", "todo"]);
+    while (index < blocks.length) {
+      const block = blocks[index];
+      if (!block || !kinds.has(block.type)) {
+        if (block) out.push(block);
+        index += 1;
+        continue;
+      }
+      const kind = block.type;
+      const items = [];
+      while (index < blocks.length && blocks[index] && blocks[index].type === kind) {
+        items.push({
+          inlines: blocks[index].inlines || [],
+          checked: kind === "todo" ? Boolean(blocks[index].checked) : null,
+          children: blocks[index].children || [],
+        });
+        index += 1;
+      }
+      out.push({ type: "list", ordered: kind === "numbered", todo: kind === "todo", items });
+    }
+    return out;
+  }
+
+  async function mapChildren(block, opts, opened) {
+    const out = [];
+    for (const child of childBlocks(block)) {
+      out.push(...asList(await extractBlock(child, opts, opened)));
+    }
+    return out;
+  }
+
+  function localButtons(block) {
+    return Array.from(block.querySelectorAll("[role='button'], button, summary")).filter((button) => closestBlock(button) === block);
+  }
+
+  function toggleButton(block) {
+    const buttons = localButtons(block);
+    return buttons.find((button) => button.getAttribute("aria-expanded") === "false")
+      || buttons.find((button) => button.getAttribute("aria-expanded") === "true")
+      || buttons.find((button) => button.querySelector("svg"))
+      || buttons[0]
+      || null;
+  }
+
+  function isToggleOpen(block) {
+    const button = toggleButton(block);
+    if (button && button.getAttribute("aria-expanded") === "false") return false;
+    if (button && button.getAttribute("aria-expanded") === "true") return true;
+    const details = block.tagName === "DETAILS" ? block : block.querySelector("details");
+    if (details && closestBlock(details) === block) return Boolean(details.open);
+    return childBlocks(block).some(isVisible);
+  }
+
+  function saveScroll(scroller) {
+    if (!scroller) return null;
+    return { el: scroller, top: scroller.scrollTop, left: scroller.scrollLeft };
+  }
+
+  function restoreScroll(state) {
+    if (!state || !state.el) return;
+    state.el.scrollTop = state.top;
+    state.el.scrollLeft = state.left;
+  }
+
+  async function clickToggle(block) {
+    const button = toggleButton(block);
+    if (!button) return false;
+    const scroller = findScroller(block.ownerDocument);
+    const saved = saveScroll(scroller);
+    button.click();
+    await sleep(30);
+    restoreScroll(saved);
+    return true;
+  }
+
+  async function tryExpand(block) {
+    if (isToggleOpen(block)) return true;
+    const before = childBlocks(block).filter(isVisible).length;
+    const clicked = await clickToggle(block);
+    if (!clicked) return false;
+    const started = Date.now();
+    while (Date.now() - started < 800) {
+      if (isToggleOpen(block) && childBlocks(block).filter(isVisible).length >= before) return childBlocks(block).some(isVisible) || isToggleOpen(block);
+      await sleep(40);
+    }
+    return isToggleOpen(block) && childBlocks(block).some(isVisible);
+  }
+
+  function linkTitle(block) {
+    const copy = block.cloneNode(true);
+    for (const nested of copy.querySelectorAll("[data-block-id]")) nested.remove();
+    for (const node of copy.querySelectorAll(SKIP_SELECTOR)) node.remove();
+    const text = cleanText(copy.innerText || copy.textContent || "");
+    return text.split(" / ")[0];
+  }
+
+  function extractLinkCard(block) {
+    const anchor = block.querySelector("a[href]");
+    const url = anchor ? absUrl(anchor.getAttribute("href"), block.ownerDocument) : "";
+    const titleEl = block.querySelector(".notion-bookmark-title, [class*='bookmark-title']");
+    const descEl = block.querySelector(".notion-bookmark-description, [class*='bookmark-description']");
+    const title = cleanText((titleEl && titleEl.innerText) || linkTitle(block) || "");
+    const description = descEl ? cleanText(descEl.innerText) : "";
+    if (!title && !url) return { type: "placeholder", text: "Link" };
+    return { type: "linkCard", title: title || url, url, description };
+  }
+
+  function todoChecked(block) {
+    const input = block.querySelector("input[type='checkbox']");
+    if (input && closestBlock(input) === block) return Boolean(input.checked);
+    const aria = block.querySelector("[aria-checked]");
+    if (aria && closestBlock(aria) === block) return aria.getAttribute("aria-checked") === "true";
+    return /checked/.test(className(block));
+  }
+
+  async function extractHeading(block, level, opts, opened) {
+    const inlines = extractInlines(ownEditable(block), block);
+    const heading = { type: "heading", level, inlines: inlines.length ? inlines : textInlines(cleanText(block.innerText || "")) };
+    if (!toggleButton(block) && childBlocks(block).length === 0) return heading;
+    if (opts.expandToggles && toggleButton(block) && !isToggleOpen(block)) {
+      const openedNow = await tryExpand(block);
+      if (openedNow) opened.push(block);
+    }
+    if (!isToggleOpen(block)) return heading;
+    return [heading, ...await mapChildren(block, opts, opened)];
+  }
+
+  async function extractToggle(block, opts, opened) {
+    const summary = extractInlines(ownEditable(block), block);
+    let collapsed = !isToggleOpen(block);
+    if (collapsed && opts.expandToggles) {
+      const openedNow = await tryExpand(block);
+      if (openedNow) {
+        opened.push(block);
+        collapsed = false;
+      }
+    }
+    const children = collapsed ? [] : groupLists(await mapChildren(block, opts, opened));
+    return {
+      type: "toggle",
+      summary: summary.length ? summary : textInlines("Toggle"),
+      collapsed,
+      children,
+    };
+  }
+
+  async function extractContainer(block, kind, opts, opened) {
+    const own = extractInlines(ownEditable(block), block);
+    const children = [];
+    if (inlineText(own).trim()) children.push({ type: "paragraph", inlines: own });
+    children.push(...await mapChildren(block, opts, opened));
+    const grouped = groupLists(children);
+    if (kind === "callout") return { type: "callout", icon: calloutIcon(block), children: grouped };
+    return { type: "quote", children: grouped };
+  }
+
+  function calloutIcon(block) {
+    const icon = block.querySelector(".notion-callout-icon, [class*='callout-icon']");
+    if (!icon || closestBlock(icon) !== block) {
+      const emoji = block.querySelector(".notion-emoji");
+      if (emoji && closestBlock(emoji) === block && emoji.alt) return emoji.alt;
+      return "";
+    }
+    const image = icon.querySelector("img");
+    if (image && image.alt) return image.alt;
+    return cleanText(icon.innerText || "").slice(0, 8);
+  }
+
+  function extractCode(block) {
+    const langEl = block.querySelector(".notion-code-language, [class*='code-language']");
+    let language = langEl ? cleanText(langEl.innerText) : "";
+    if (!language) {
+      const button = localButtons(block).find((item) => cleanText(item.innerText).length > 0 && cleanText(item.innerText).length < 40);
+      if (button) language = cleanText(button.innerText);
+    }
+    if (/^plain text$/i.test(language)) language = "";
+    const pre = Array.from(block.querySelectorAll("pre, code")).find((node) => closestBlock(node) === block);
+    const source = pre || ownEditable(block);
+    const text = source ? keepSpaces(source.innerText || source.textContent || "").replace(/\r\n/g, "\n").replace(/\n$/, "") : "";
+    return { type: "code", language, text };
+  }
+
+  function cellInlines(cell) {
+    const editable = cell.querySelector("[contenteditable]");
+    if (editable) return extractInlines(editable, closestBlock(editable) || cell);
+    return textInlines(cleanText(cell.innerText || ""));
+  }
+
+  function cellsOf(row) {
+    const selector = ".notion-table-cell, .notion-table-view-cell, .notion-table-view-header-cell, td, th, [role='cell'], [role='columnheader']";
+    return Array.from(row.querySelectorAll(selector)).filter((cell) => {
+      const owner = cell.closest("tr, [role='row'], .notion-table-row, .notion-table-view-row, .notion-table-view-header-row");
+      return owner === row;
+    });
+  }
+
+  function rowLooksHeader(row) {
+    const name = className(row);
+    if (/header/i.test(name)) return true;
+    return cellsOf(row).some((cell) => cell.tagName === "TH" || cell.getAttribute("role") === "columnheader");
+  }
+
+  function extractGrid(rows, forceHeader) {
+    const usable = rows.filter((row) => cellsOf(row).length);
+    if (!usable.length) return null;
+    const header = forceHeader || rowLooksHeader(usable[0]);
+    const headerCells = header ? cellsOf(usable[0]).map(cellInlines) : [];
+    const bodyRows = (header ? usable.slice(1) : usable).map((row) => cellsOf(row).map(cellInlines));
+    const cleaned = bodyRows.filter((row) => {
+      const text = row.map((cell) => inlineText(cell)).join(" ").trim();
+      return text && !/^\+?\s*(new|new page)$/i.test(text);
+    });
+    if (!headerCells.length && !cleaned.length) return null;
+    return { type: "table", headers: headerCells, rows: cleaned };
+  }
+
+  function extractSimpleTable(block) {
+    const htmlTable = Array.from(block.querySelectorAll("table")).find((table) => closestBlock(table) === block);
+    if (htmlTable) {
+      const rows = Array.from(htmlTable.querySelectorAll("tr"));
+      return extractGrid(rows, false) || { type: "placeholder", text: "Table" };
+    }
+    const rows = Array.from(block.querySelectorAll(".notion-table-row, [role='row']")).filter((row) => closestBlock(row) === block || row.closest("[data-block-id]") === block);
+    return extractGrid(rows, false) || { type: "placeholder", text: "Table" };
+  }
+
+  function groupTitle(group) {
+    const label = group.querySelector(".notion-board-group-header, [class*='group-header'], [class*='board-header']");
+    if (label) return cleanText(label.innerText);
+    const first = cleanText(group.innerText || "").split("\n")[0];
+    return first || "";
+  }
+
+  function cardTitle(card) {
+    const title = card.querySelector(".notion-board-card-title, .notion-gallery-card-title, [class*='card-title']");
+    if (title) return cleanText(title.innerText);
+    const lines = cleanText(card.innerText || "").split("\n").map((line) => line.trim()).filter(Boolean);
+    return lines[0] || "";
+  }
+
+  function extractCards(view, mode) {
+    const records = [];
+    const propertyNames = [];
+    const take = (card, group) => {
+      if (!card || !isVisible(card)) return;
+      const props = {};
+      for (const node of card.querySelectorAll("[class*='property']")) {
+        if (!card.contains(node)) continue;
+        const labelEl = node.querySelector("[class*='label']");
+        const label = labelEl ? cleanText(labelEl.innerText) : "";
+        const value = cleanText(node.innerText || "");
+        if (!label || !value) continue;
+        const cleaned = value.toLowerCase().startsWith(label.toLowerCase()) ? value.slice(label.length).trim() : value;
+        props[label] = cleaned || value;
+        if (!propertyNames.includes(label)) propertyNames.push(label);
+      }
+      records.push({ group, title: cardTitle(card), props });
+    };
+    if (mode === "board") {
+      const groups = Array.from(view.querySelectorAll(".notion-board-group, [class*='board-group']")).filter(isVisible);
+      for (const group of groups) {
+        const name = groupTitle(group);
+        const cards = group.querySelectorAll(".notion-board-card, .notion-collection-item, [class*='board-card']");
+        for (const card of cards) {
+          if (card.closest(".notion-board-group, [class*='board-group']") === group) take(card, name);
+        }
+      }
+    }
+    if (!records.length) {
+      const cards = view.querySelectorAll(".notion-board-card, .notion-gallery-card, .notion-collection-item, .notion-calendar-event, .notion-list-item, [class*='gallery-card'], [class*='calendar-event'], [class*='list-item']");
+      for (const card of cards) take(card, "");
+    }
+    if (!records.length) return null;
+    const headers = [];
+    if (records.some((record) => record.group)) headers.push(textInlines("Group"));
+    headers.push(textInlines("Title"));
+    for (const name of propertyNames) headers.push(textInlines(name));
+    const rows = records.map((record) => {
+      const row = [];
+      if (records.some((item) => item.group)) row.push(textInlines(record.group));
+      row.push(textInlines(record.title));
+      for (const name of propertyNames) row.push(textInlines(record.props[name] || ""));
+      return row;
+    });
+    return { type: "table", headers, rows };
+  }
+
+  function extractDatabase(block) {
+    const views = Array.from(block.querySelectorAll(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-calendar-view, .notion-list-view, .notion-timeline-view"));
+    const visible = views.filter(isVisible);
+    const view = visible[0] || views[0] || block;
+    const name = className(view);
+    if (name.includes("notion-table-view") || view.querySelector(".notion-table-view-header-cell, .notion-table-view-cell")) {
+      const header = view.querySelector(".notion-table-view-header-row");
+      const body = Array.from(view.querySelectorAll(".notion-table-view-row, .notion-collection-item")).filter((row) => row !== header && !(header && header.contains(row)));
+      const gridRows = [];
+      if (header) gridRows.push(header);
+      for (const row of body) {
+        const inner = row.querySelector(".notion-table-view-row");
+        gridRows.push(inner && inner !== row ? inner : row);
+      }
+      const table = extractGrid(gridRows, Boolean(header));
+      if (table && (table.headers.length || table.rows.length)) return table;
+    }
+    let mode = "cards";
+    if (name.includes("board")) mode = "board";
+    const cards = extractCards(view, mode);
+    if (cards) return cards;
+    return null;
+  }
+
+  function findImage(block) {
+    return Array.from(block.querySelectorAll("img")).find((img) => {
+      return closestBlock(img) === block && !hasClass(img, "notion-emoji") && !img.closest(".notion-callout-icon");
+    }) || null;
+  }
+
+  function findCaption(block, image) {
+    const caption = block.querySelector(".notion-image-caption, figcaption, [class*='caption']");
+    if (caption && closestBlock(caption) === block && (!image || !image.contains(caption))) return caption;
+    const edits = Array.from(block.querySelectorAll("[contenteditable]")).filter((edit) => closestBlock(edit) === block);
+    return edits[0] || null;
+  }
+
+  async function waitImage(img) {
+    if (img.complete && img.naturalWidth > 0) return true;
+    await new Promise((resolve) => {
+      const done = () => resolve();
+      img.addEventListener("load", done, { once: true });
+      img.addEventListener("error", done, { once: true });
+      setTimeout(done, 1200);
+    });
+    return Boolean(img.complete && img.naturalWidth > 0);
+  }
+
+  function drawImage(source, width, height, doc) {
+    const canvas = doc.createElement("canvas");
+    const maxW = 1200;
+    const maxH = 1600;
+    const scale = Math.min(1, maxW / width, maxH / height);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  }
+
+  async function imageToDataUrl(img) {
+    try {
+      return drawImage(img, img.naturalWidth, img.naturalHeight, img.ownerDocument);
+    } catch {
+      // The canvas is tainted. Try a fetch that can be drawn.
+    }
+    try {
+      const response = await fetch(img.currentSrc || img.src);
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
+      try {
+        return drawImage(bitmap, bitmap.width, bitmap.height, img.ownerDocument);
+      } finally {
+        if (bitmap.close) bitmap.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async function extractImage(block) {
+    const img = findImage(block);
+    if (!img) return { type: "placeholder", text: "Image (not loaded)" };
+    try {
+      img.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } catch {
+      // Some documents have no layout scroller.
+    }
+    const loaded = await waitImage(img);
+    if (!loaded) return { type: "placeholder", text: "Image (not loaded)" };
+    const captionEl = findCaption(block, img);
+    const caption = captionEl ? extractInlines(captionEl, block) : [];
+    const dataUrl = await imageToDataUrl(img);
+    if (!dataUrl) return { type: "placeholder", text: "Image (could not be embedded)" };
+    return {
+      type: "image",
+      dataUrl,
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      alt: img.alt || "",
+      caption,
+    };
+  }
+
+  function extractEquation(block) {
+    const annotation = block.querySelector("annotation");
+    const katex = block.querySelector(".katex");
+    const text = cleanText((annotation && annotation.textContent) || (katex && katex.getAttribute("aria-label")) || block.getAttribute("aria-label") || block.innerText || "");
+    return { type: "equation", text };
+  }
+
+  function extractToc(block) {
+    const items = [];
+    for (const anchor of block.querySelectorAll("a")) {
+      if (closestBlock(anchor) !== block) continue;
+      const text = cleanText(anchor.innerText || "");
+      if (!text) continue;
+      items.push({
+        inlines: [{ text, href: absUrl(anchor.getAttribute("href"), block.ownerDocument) }],
+        checked: null,
+        children: [],
+      });
+    }
+    if (!items.length) return null;
+    return { type: "list", ordered: false, todo: false, items };
+  }
+
+  async function extractColumns(block, opts, opened) {
+    let columns = childBlocks(block).filter((el) => blockKind(el) === "column");
+    if (!columns.length) columns = childBlocks(block);
+    const view = viewOf(block);
+    if (view && view.getComputedStyle(block).direction === "rtl") columns.reverse();
+    const out = [];
+    for (const column of columns) out.push(...await mapChildren(column, opts, opened));
+    return out;
+  }
+
+  async function extractSynced(block, opts, opened) {
+    const kids = await mapChildren(block, opts, opened);
+    if (kids.length) return kids;
+    if (!isVisible(block)) return null;
+    return { type: "placeholder", text: "Synced block (content not loaded)" };
+  }
+
+  function placeholderFor(kind, block) {
+    if (!isVisible(block)) return null;
+    if (kind === "video") return { type: "placeholder", text: "Video" };
+    if (kind === "form") return { type: "placeholder", text: "Form" };
+    if (kind === "audio") return { type: "placeholder", text: "Audio" };
+    if (kind === "file") {
+      const name = cleanText(block.innerText || "").split("\n")[0];
+      return { type: "placeholder", text: name && name.length < 80 ? `File: ${name}` : "File" };
+    }
+    if (kind === "embed" || block.querySelector("iframe, video")) return { type: "placeholder", text: "Embed" };
+    return null;
+  }
+
+  async function extractUnknown(block, opts, opened) {
+    if (!isVisible(block)) return null;
+    const embedded = placeholderFor(block.querySelector("iframe, video") ? "embed" : "", block);
+    if (embedded && block.querySelector("iframe, video")) return embedded;
+    const kids = await mapChildren(block, opts, opened);
+    const inlines = extractInlines(ownEditable(block), block);
+    const out = [];
+    if (inlineText(inlines).trim()) out.push({ type: "paragraph", inlines });
+    out.push(...kids);
+    return out.length ? out : null;
+  }
+
+  async function extractBlock(block, opts, opened) {
+    if (!block || !isVisible(block)) return null;
+    const kind = blockKind(block);
+    switch (kind) {
+      case "skip":
+        return null;
+      case "paragraph": {
+        const inlines = extractInlines(ownEditable(block), block);
+        const kids = await mapChildren(block, opts, opened);
+        if (!inlineText(inlines).trim() && kids.length === 0) return null;
+        if (kids.length) {
+          const out = [];
+          if (inlineText(inlines).trim()) out.push({ type: "paragraph", inlines });
+          out.push(...kids);
+          return out;
+        }
+        return { type: "paragraph", inlines };
+      }
+      case "h1":
+        return extractHeading(block, 1, opts, opened);
+      case "h2":
+        return extractHeading(block, 2, opts, opened);
+      case "h3":
+        return extractHeading(block, 3, opts, opened);
+      case "bullet":
+      case "numbered":
+      case "todo": {
+        const inlines = extractInlines(ownEditable(block), block);
+        const children = groupLists(await mapChildren(block, opts, opened));
+        return {
+          type: kind,
+          inlines,
+          checked: kind === "todo" ? todoChecked(block) : null,
+          children,
+        };
+      }
+      case "toggle":
+        return extractToggle(block, opts, opened);
+      case "callout":
+        return extractContainer(block, "callout", opts, opened);
+      case "quote":
+        return extractContainer(block, "quote", opts, opened);
+      case "code":
+        return extractCode(block);
+      case "simple-table":
+        return extractSimpleTable(block);
+      case "image":
+        return extractImage(block);
+      case "bookmark":
+      case "alias":
+      case "child-page":
+        return extractLinkCard(block);
+      case "divider":
+        return { type: "divider" };
+      case "equation":
+        return extractEquation(block);
+      case "columns":
+        return extractColumns(block, opts, opened);
+      case "column":
+        return mapChildren(block, opts, opened);
+      case "database":
+        return extractDatabase(block) || (isVisible(block) ? { type: "placeholder", text: "Database (visible view could not be read)" } : null);
+      case "synced":
+        return extractSynced(block, opts, opened);
+      case "toc":
+        return extractToc(block);
+      case "video":
+      case "audio":
+      case "file":
+      case "form":
+      case "embed":
+        return placeholderFor(kind, block);
+      default:
+        return extractUnknown(block, opts, opened);
+    }
+  }
+
+  async function warmScroller(scroller) {
+    if (!scroller) return;
+    const max = () => Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    scroller.scrollTop = 0;
+    for (let step = 0; step < 30 && scroller.scrollTop < max() - 2; step += 1) {
+      const previous = scroller.scrollTop;
+      scroller.scrollTop = Math.min(max(), previous + Math.max(320, scroller.clientHeight * 0.9));
+      await sleep(40);
+      if (scroller.scrollTop === previous) break;
+    }
+    scroller.scrollTop = 0;
+    await sleep(40);
+  }
+
+  async function extractFromDocument(doc, options) {
+    const opts = {
+      timeoutMs: 15000,
+      settleMs: 120,
+      pollMs: 80,
+      scrollPass: true,
+      expandToggles: true,
+      ...(options || {}),
+    };
+    await waitForMain(doc, opts);
+    const scroller = findScroller(doc);
+    const saved = saveScroll(scroller);
+    const opened = [];
+    try {
+      if (opts.scrollPass) await warmScroller(scroller);
+      const pieces = [];
+      const seen = new Set();
+      const steps = opts.scrollPass ? 40 : 1;
+      for (let step = 0; step < steps; step += 1) {
+        for (const el of findTopBlocks(doc)) {
+          const id = el.dataset ? el.dataset.blockId : "";
+          if (id && seen.has(id)) continue;
+          if (id) seen.add(id);
+          pieces.push(...asList(await extractBlock(el, opts, opened)));
+        }
+        if (!opts.scrollPass || !scroller) break;
+        const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        if (scroller.scrollTop >= max - 2) break;
+        const previous = scroller.scrollTop;
+        scroller.scrollTop = Math.min(max, previous + Math.max(280, scroller.clientHeight * 0.85));
+        await sleep(50);
+        if (scroller.scrollTop === previous) break;
+      }
+      const blocks = groupLists(pieces);
+      const title = findTitle(doc);
+      if (!title && blocks.length === 0) {
+        throw new Error("Could not read this page. Open a Notion page and try again.");
+      }
+      let url = "";
+      try {
+        url = doc.location ? doc.location.href : "";
+      } catch {
+        url = "";
+      }
+      return { title: title || "Untitled", url, blocks };
+    } finally {
+      for (const block of opened.reverse()) {
+        if (isToggleOpen(block)) await clickToggle(block);
+      }
+      restoreScroll(saved);
+    }
+  }
+
+  async function preview() {
+    const title = findTitle(document);
+    return { ok: true, title: title || "Untitled" };
+  }
+
+  globalThis.NotionExportExtract = { extractFromDocument };
+
+  if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage && !globalThis.__notionExportListener) {
+    globalThis.__notionExportListener = true;
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || (message.type !== "extract" && message.type !== "preview")) return undefined;
+      const run = message.type === "preview"
+        ? preview()
+        : extractFromDocument(document).then((model) => {
+          globalThis.__notionExportExtractCount = (globalThis.__notionExportExtractCount || 0) + 1;
+          return { ok: true, model };
+        });
+      run.then(sendResponse).catch((error) => {
+        sendResponse({ ok: false, error: error && error.message ? error.message : "Could not read this page." });
+      });
+      return true;
+    });
+  }
+})();

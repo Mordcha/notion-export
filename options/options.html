@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Notion Export preferences</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <h1>Notion Export preferences</h1>
+    <fieldset>
+      <legend>Page size</legend>
+      <label><input type="radio" name="pageSize" value="letter" checked> Letter</label>
+      <label><input type="radio" name="pageSize" value="a4"> A4</label>
+    </fieldset>
+    <label class="margin">
+      Margins
+      <input id="margin" type="range" min="0.4" max="1" step="0.05" value="0.6">
+      <output id="margin-value">0.60 in</output>
+    </label>
+    <label class="numbers"><input id="page-numbers" type="checkbox"> Page numbers in the footer</label>
+    <label class="numbers"><input id="ask-where" type="checkbox" checked> Ask where to save each file</label>
+    <p class="note">Body is Georgia 11 pt. Headings are Calibri. When asking is off, files go to the Downloads folder.</p>
+    <p id="saved" class="saved" hidden>Saved</p>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Notion Export</title>
+  <style id="shell">
+    #message {
+      font: 15px/1.4 Calibri, "Segoe UI", sans-serif;
+      margin: 24px;
+      color: #1c1b19;
+    }
+    @media print {
+      #message { display: none !important; }
+    }
+  </style>
+  <style id="page-style"></style>
+</head>
+<body>
+  <p id="message">Exporting the Notion page. This tab closes when the file is ready.</p>
+  <div id="root"></div>
+  <script type="module" src="build.js"></script>
+</body>
+</html>
