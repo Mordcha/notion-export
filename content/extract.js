@@ -1205,6 +1205,20 @@
     const saved = saveScroll(scroller);
     const opened = [];
     try {
+      // Read the page facts while the top of the page is mounted: Notion
+      // unmounts the top of a long page once it is scrolled to the bottom,
+      // which dropped "Workout Plan - Dallin's" from the child pages (v0.3.4).
+      const facts = { title: findTitle(doc), icon: findPageIcon(doc), font: pageFont(doc) };
+      const childPages = [];
+      const childSeen = new Set();
+      const collectChildren = () => {
+        for (const child of findChildPages(doc)) {
+          if (childSeen.has(child.url)) continue;
+          childSeen.add(child.url);
+          childPages.push(child);
+        }
+      };
+      collectChildren();
       if (opts.scrollPass) await warmScroller(scroller);
       const pieces = [];
       const seen = new Set();
@@ -1222,10 +1236,21 @@
             : pieces.length;
           pieces.push({ y, order: pieces.length, items: asList(await extractBlock(el, opts, opened)) });
         }
+        collectChildren();
         if (!opts.scrollPass || !scroller) break;
         const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-        if (scroller.scrollTop >= max - 2) break;
-        if (Date.now() - passStarted > 20000) break;
+        if (Date.now() - passStarted > 60000) break;
+        if (scroller.scrollTop >= max - 2) {
+          // At the bottom of what is mounted so far. Notion may still be adding
+          // the rest of the page (Nutrition Standards stopped at "Step 2" in
+          // v0.3.4), so wait for the page to grow before finishing.
+          let grew = false;
+          for (let tries = 0; tries < 3 && !grew; tries += 1) {
+            await waitForMount(doc, scroller, 1000);
+            grew = scroller.scrollHeight - scroller.clientHeight > max + 2;
+          }
+          if (!grew) break;
+        }
         const previous = scroller.scrollTop;
         // Overlapping steps, and time for Notion to mount the next part.
         scroller.scrollTop = Math.min(max, previous + Math.max(280, scroller.clientHeight * 0.6));
@@ -1234,7 +1259,7 @@
       }
       pieces.sort((left, right) => (left.y - right.y) || (left.order - right.order));
       const blocks = groupLists(pieces.flatMap((piece) => piece.items));
-      const title = findTitle(doc);
+      const title = facts.title || findTitle(doc);
       if (!title && blocks.length === 0) {
         throw new Error("Could not read this page. Open a Notion page and try again.");
       }
@@ -1244,13 +1269,34 @@
       } catch {
         url = "";
       }
-      return { title: title || "Untitled", url, blocks, icon: findPageIcon(doc), font: pageFont(doc), childPages: findChildPages(doc) };
+      // Child pages in page order (by where their link sits among the blocks).
+      const order = new Map(childPages.map((child, index) => [child.url, index]));
+      const linkOrder = [];
+      for (const block of allBlocksOf(blocks)) {
+        if (block.type === "linkCard" && order.has(block.url) && !linkOrder.includes(block.url)) linkOrder.push(block.url);
+      }
+      const sortedChildren = [...childPages].sort((a, b) => {
+        const ia = linkOrder.indexOf(a.url);
+        const ib = linkOrder.indexOf(b.url);
+        return (ia < 0 ? 1e6 + order.get(a.url) : ia) - (ib < 0 ? 1e6 + order.get(b.url) : ib);
+      });
+      return { title: title || "Untitled", url, blocks, icon: facts.icon || findPageIcon(doc), font: facts.font, childPages: sortedChildren };
     } finally {
       for (const block of opened.reverse()) {
         if (isToggleOpen(block)) await clickToggle(block);
       }
       restoreScroll(saved);
     }
+  }
+
+  function allBlocksOf(blocks, out = []) {
+    for (const block of blocks || []) {
+      if (!block) continue;
+      out.push(block);
+      allBlocksOf(block.children, out);
+      for (const item of block.items || []) allBlocksOf(item.children, out);
+    }
+    return out;
   }
 
   async function preview() {

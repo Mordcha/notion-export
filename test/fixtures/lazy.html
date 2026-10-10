@@ -8,7 +8,7 @@
 <script>
 const content = document.getElementById("content");
 const scroller = document.querySelector(".notion-scroller");
-const N = 40;
+let N = 40;
 const slots = [];
 for (let i = 1; i <= N; i += 1) {
   const slot = document.createElement("div");
@@ -27,13 +27,34 @@ function render() {
     if (near && !slot.firstChild) {
       setTimeout(() => {
         if (slot.firstChild) return;
-        slot.innerHTML = `<div class="notion-selectable notion-text-block" data-block-id="lz${slot.dataset.index}"><div contenteditable="true">Lazy paragraph ${slot.dataset.index} of ${N}.</div></div>`;
+        slot.innerHTML = slot.dataset.index === "1"
+          ? `<div class="notion-selectable notion-page-block" data-block-id="lz1"><a href="/Lazy-Child-${"1".repeat(32)}">Lazy Child</a></div>`
+          : `<div class="notion-selectable notion-text-block" data-block-id="lz${slot.dataset.index}"><div contenteditable="true">Lazy paragraph ${slot.dataset.index} of ${N}.</div></div>`;
       }, 400);
     } else if (far && slot.firstChild) {
       slot.innerHTML = "";
     }
   }
 }
+// Like Notion: more of the page is added only after the reader reaches the
+// current bottom (and only after a delay).
+let extended = false;
+function maybeExtend() {
+  if (extended || scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 5) return;
+  extended = true;
+  setTimeout(() => {
+    for (let i = 1; i <= 10; i += 1) {
+      const slot = document.createElement("div");
+      slot.style.minHeight = "60px";
+      slot.dataset.index = String(N + i);
+      content.appendChild(slot);
+      slots.push(slot);
+    }
+    N = N + 10;
+  }, 600);
+}
+scroller.addEventListener("scroll", maybeExtend);
+setInterval(maybeExtend, 100);
 scroller.addEventListener("scroll", render);
 // Also check on a timer (headless test runs may skip scroll events while fast-forwarding time).
 setInterval(render, 100);

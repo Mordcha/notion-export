@@ -588,7 +588,9 @@ async function checkLazy() {
   iframe.remove();
   const texts = model.blocks.filter((b) => b.type === "paragraph").map((b) => b.inlines.map((r) => r.text).join(""));
   check("lazy: only part mounted at start", mountedAtStart > 0 && mountedAtStart < 40, mountedAtStart);
-  check("lazy: all 40 blocks read, in order", texts.length === 40 && texts[0] === "Lazy paragraph 1 of 40." && texts[39] === "Lazy paragraph 40 of 40.", `${texts.length}: ${texts.slice(0, 3).join(" | ")}`);
+  // 39 paragraphs + 10 added late at the bottom; block 1 is a child-page link.
+  check("lazy: all blocks read, in order, incl. late additions", texts.length === 49 && /^Lazy paragraph 2 of/.test(texts[0]) && /Lazy paragraph 50 of/.test(texts[48]), `${texts.length}: ${texts.slice(-2).join(" | ")}`);
+  check("lazy: child link at top kept after scrolling away", (model.childPages || []).length === 1 && model.childPages[0].title === "Lazy Child", JSON.stringify(model.childPages));
   window.__lazyCounts = { before: mountedAtStart, after: texts.length };
 }
 
@@ -629,6 +631,25 @@ async function checkFullPageDatabase() {
   check("snapshot has full-page db rows", snap.includes("189.5 lb") && snap.includes("notion-table-view") && !/<script/i.test(snap));
 }
 
+// v0.3.5: section heading travels with what follows; empty wide tables stay portrait.
+function checkLandscapeRules() {
+  const prefs = normalizePrefs({ wideTables: "landscape" });
+  const cols = (n, text) => Array.from({ length: n }, (_, i) => [{ text: `${text}${i}` }]);
+  const wide = { type: "table", database: true, headers: cols(7, "H"), rows: [cols(7, "a"), cols(7, "b")] };
+  const empty = { type: "table", database: true, headers: cols(9, "F"), rows: [], note: "This database has no rows yet." };
+  const html = renderPrintDocument({ title: "T", blocks: [
+    { type: "paragraph", inlines: [{ text: "Intro" }] },
+    { type: "heading", level: 1, inlines: [{ text: "Body & nutrition" }] },
+    { type: "divider" },
+    { type: "heading", level: 3, inlines: [{ text: "Weigh-ins" }] },
+    wide,
+    { type: "heading", level: 3, inlines: [{ text: "Food Log" }] },
+    empty,
+  ] }, prefs, "");
+  check("section heading + divider + name on landscape sheet", /<div class="landscape"><h1>Body &amp; nutrition<\/h1><hr class="divider"><h3>Weigh-ins<\/h3><table/.test(html), html.slice(0, 400));
+  check("empty wide table stays portrait", (html.match(/class="landscape"/g) || []).length === 1 && html.includes("This database has no rows yet."));
+}
+
 async function main() {
   check("extractor installed", Boolean(globalThis.NotionExportExtract && globalThis.NotionExportExtract.extractFromDocument));
   checkUrls();
@@ -643,6 +664,7 @@ async function main() {
   await checkLazy();
   await checkRealDom();
   await checkFullPageDatabase();
+  checkLandscapeRules();
   await checkDocx();
   finish();
 }
