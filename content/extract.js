@@ -812,8 +812,17 @@
     while (Date.now() - started < 3000 && databaseRowCount(block) === 0) await sleep(100);
   }
 
+  // The database's name. Real Notion (owner's snapshot, 2026-10-09) puts it in
+  // an editable textbox with placeholder "New database" at the top of the
+  // block, outside the table view. Older guesses are kept as fallbacks.
   function databaseTitle(block) {
-    const el = block.querySelector(".notion-collection-view-header, [class*='collection-title'], [class*='collection_view-title']");
+    const named = block.querySelector("[placeholder='New database'], [placeholder='Untitled database'], [placeholder='Untitled']");
+    let el = named;
+    if (!el) {
+      el = Array.from(block.querySelectorAll("[contenteditable='true']")).find((node) => {
+        return !node.closest(".notion-table-view, .notion-board-view, .notion-gallery-view, .notion-list-view, .notion-calendar-view, .notion-timeline-view, .notion-collection-item, [role='tablist']");
+      }) || block.querySelector(".notion-collection-view-header, [class*='collection-title'], [class*='collection_view-title']");
+    }
     return el ? cleanText(el.innerText || el.textContent || "").split("\n")[0] : "";
   }
 
@@ -1234,7 +1243,8 @@
     }
     const title = findTitle(doc);
     const icon = findPageIcon(doc);
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title.replace(/</g, "&lt;")} | Notion</title></head><body>\n<!-- Notion Export debug snapshot. Icon: ${icon.replace(/-->/g, "")} -->\n<h1>${title.replace(/</g, "&lt;")}</h1>\n${copy.outerHTML}\n</body></html>`;
+    const base = (doc.location && doc.location.origin) || "https://www.notion.so";
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><base href="${base}/"><title>${title.replace(/</g, "&lt;")} | Notion</title></head><body>\n<!-- Notion Export debug snapshot. Icon: ${icon.replace(/-->/g, "")} -->\n<h1>${title.replace(/</g, "&lt;")}</h1>\n${copy.outerHTML}\n</body></html>`;
   }
 
   globalThis.NotionExportExtract = { extractFromDocument, snapshotHtml, findChildPages };
