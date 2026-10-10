@@ -162,9 +162,9 @@ function checkPrefs() {
   check("filename empty", sanitizeFilename("   ") === "Untitled");
   check("filename length", sanitizeFilename("a".repeat(100)).length === 80);
   check("filename has date", datedFilename("My: Page", new Date(2026, 9, 9)) === "My Page 2026-10-09");
-  check("wide tables default landscape", normalizePrefs({}).wideTables === "landscape");
+  check("wide tables default shrink", normalizePrefs({}).wideTables === "shrink");
   check("wide tables shrink kept", normalizePrefs({ wideTables: "shrink" }).wideTables === "shrink");
-  check("wide tables bad value", normalizePrefs({ wideTables: "huge" }).wideTables === "landscape");
+  check("wide tables bad value", normalizePrefs({ wideTables: "huge" }).wideTables === "shrink");
 }
 
 async function checkExtract() {
@@ -419,11 +419,18 @@ async function checkLayoutFixes() {
   check("callout icon read", flat.some((block) => block.type === "callout" && block.icon === "\u{1F3AF}"));
   const prefs = normalizePrefs({});
   const html = renderPrintDocument(model, prefs, css);
-  check("landscape named page", html.includes("@page wide") && html.includes('class="landscape"'));
-  check("log heading on landscape sheet", /<div class="landscape"><h2>[^<]*Log<\/h2><table/.test(html));
+  check("default is shrink, portrait", html.includes("wide-shrink") && !html.includes('class="landscape"'));
+  check("log heading + intro kept with table", /<div class="keep-heading before-table"><h2>[^<]*Log<\/h2><p[^>]*>One row per session[^<]*<\/p><\/div><table/.test(html));
+  const land = renderPrintDocument(model, normalizePrefs({ wideTables: "landscape" }), css);
+  check("landscape named page", land.includes("@page wide") && land.includes('class="landscape"'));
+  check("log heading + intro on landscape sheet", /<div class="landscape"><h2>[^<]*Log<\/h2><p[^>]*>One row per session[^<]*<\/p><table/.test(land));
+  const snap = globalThis.NotionExportExtract.snapshotHtml;
+  check("snapshot exported", typeof snap === "function");
+  check("no placeholder words", !/class="placeholder/.test(html), html.match(/class="placeholder[^<]*/));
   check("page icon in title", html.includes('class="page-icon"'));
   const shrink = renderPrintDocument(model, normalizePrefs({ wideTables: "shrink" }), css);
   check("shrink mode", shrink.includes("wide-shrink") && !shrink.includes('class="landscape"'));
+  check("classless table cells read", allBlocks(model.blocks).some((b) => b.type === "table" && b.rows.some((r) => r.length === 3)));
   const asis = renderPrintDocument(model, normalizePrefs({ wideTables: "asis" }), css);
   check("as-is mode", asis.includes("wide-asis") && !asis.includes('class="landscape"'));
   check("heading glued to first rule only", /<div class="keep-heading"><h2>[^<]*Rules<\/h2><ul><li[^>]*>(?:(?!<\/li>).)*<\/li><\/ul><\/div><ul>/.test(html));

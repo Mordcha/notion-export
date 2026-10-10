@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<!-- Dev-only: popup.html with stubbed chrome APIs and Settings open, for screenshots. -->
+<html><head><meta charset="utf-8"><script>
+const store = { settingsOpen: true };
+globalThis.chrome = {
+  storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (o) => Object.assign(store, o) }, session: { get: async () => ({}) }, onChanged: { addListener() {} } },
+  tabs: { query: async () => [{ id: 1, url: "https://www.notion.so/Workout-Plan-abc", title: "Workout Plan - Dallin's | Notion" }], sendMessage: async () => ({ ok: true, title: "Workout Plan - Dallin's" }) },
+  runtime: { sendMessage: async () => ({ ok: true }), onMessage: { addListener() {} }, getURL: (p) => "../" + p },
+  scripting: { executeScript: async () => {} },
+  downloads: { download: async () => 1 },
+};
+</script>
+<link rel="stylesheet" href="../popup/popup.css"></head><body></body>
+<script type="module">
+const html = await (await fetch("../popup/popup.html")).text();
+document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML.replace(/<script[\s\S]*?<\/script>/g, "");
+await import("../popup/popup.js");
+</script></html>

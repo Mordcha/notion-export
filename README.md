@@ -2,7 +2,7 @@
 
 Unpacked Manifest V3 extension for Brave and other Chromium browsers. It exports the Notion page you have open to PDF, Word, or both. It reads the rendered page in the browser. It does not use a Notion integration token, the Notion API, or a server.
 
-Version 0.2.0. Chrome and Brave 131 or newer.
+Version 0.2.1. Chrome and Brave 131 or newer.
 
 ## Load it in Brave
 
@@ -15,7 +15,7 @@ Pin Notion Export if you want it in the toolbar. Open a page on `app.notion.com`
 
 The popup shows the page title. Leave PDF, Word, or both selected and choose Export. On any other site the button is disabled and the popup says `This page is not a Notion page.`
 
-Preferences (page size, margins, page numbers, and whether to ask where to save) are kept in the browser and reused. PDF is the default format until you change it. Asking where to save is on until you turn it off; then files go to the Downloads folder.
+Settings are in the popup: open **Settings** under the Export button (paper, margins, wide tables, page numbers, ask where to save). Changes save right away and are reused. The same settings are also on the extension's Options page. **Save debug snapshot** (in Settings) saves the open page's Notion content HTML, with scripts removed, to Downloads, for diagnosing export problems. PDF is the default format until you change it. Asking where to save is on until you turn it off; then files go to the Downloads folder.
 
 Export opens a small window so the page can be printed. A PDF export attaches Brave’s debugger to that window, so Brave may show “started debugging this browser” until the file is saved. It does not debug the Notion tab. A Word-only export does not attach the debugger.
 
@@ -29,7 +29,7 @@ Page size is Letter or A4. Margins are 0.6 in by default and can be set from 0.4
 
 Headings stay with the start of the following block (the first list item or a short paragraph), so long sections can start mid-page and pages fill up. A heading is never left alone at the bottom of a page, and lines are never cut. Short paragraphs, list items, table rows, and short callouts, quotes, and code blocks stay whole; longer ones may continue on the next page. Simple tables print as tables, database rows print once, and empty list items are dropped. Callout icons sit beside the text, and the page icon shows before the title.
 
-Wide tables (6 or more columns) follow the Wide tables preference: Landscape page (default; the table and its heading go on a landscape sheet, the rest stays portrait), Shrink to fit, or As is. Tables may split between rows and repeat the header row. Images stay with their captions. Dividers stay in the text; they are not page breaks.
+Wide tables (6 or more columns) follow the Wide tables preference: Shrink to fit (default; stays portrait, no forced page breaks), Landscape page (the table, its heading, and its short description go on a landscape sheet; this forces page breaks before and after), or As is. A heading and a short description before a table stay with the start of the table. A table that cannot be read as rows prints its visible text instead of a placeholder word. Tables may split between rows and repeat the header row. Images stay with their captions. Dividers stay in the text; they are not page breaks.
 
 ## Checks
 
