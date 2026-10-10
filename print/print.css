@@ -6,9 +6,26 @@ html, body {
 }
 
 body {
-  font-family: Georgia, "Times New Roman", Times, serif;
   font-size: 11pt;
   line-height: 1.35;
+}
+
+/* Fonts follow the Notion page's Style setting. */
+body.font-default, body.font-default h1, body.font-default h2, body.font-default h3,
+body.font-default .page-title, body.font-default th {
+  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+body.font-serif, body.font-serif h1, body.font-serif h2, body.font-serif h3,
+body.font-serif .page-title, body.font-serif th {
+  font-family: Lyon-Text, Georgia, ui-serif, "Times New Roman", serif;
+}
+body.font-mono, body.font-mono h1, body.font-mono h2, body.font-mono h3,
+body.font-mono .page-title, body.font-mono th {
+  font-family: iawriter-mono, Nitti, Menlo, Consolas, "Courier New", monospace;
+}
+
+body.font-mono {
+  font-size: 10pt;
 }
 
 * {
@@ -16,9 +33,9 @@ body {
   -webkit-print-color-adjust: exact;
 }
 
-p, li, blockquote, pre, .callout, .equation {
-  orphans: 3;
-  widows: 3;
+p, li, blockquote, pre, .callout, .equation, td {
+  orphans: 2;
+  widows: 2;
 }
 
 p {
@@ -173,8 +190,42 @@ blockquote p:last-child {
   page-break-inside: avoid;
 }
 
-.callout-icon {
-  font-family: "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 6pt;
+}
+
+.callout-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.callout-icon, .page-icon {
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  flex: none;
+}
+
+/* Wide tables (6+ columns), per the "Wide tables" preference. */
+.landscape {
+  page: wide;
+}
+
+table.wide-shrink {
+  font-size: 8pt;
+  table-layout: auto;
+}
+
+table.wide-shrink th, table.wide-shrink td {
+  padding: 2pt 3pt;
+}
+
+table.wide-landscape {
+  font-size: 9.5pt;
 }
 
 pre.code {
