@@ -289,3 +289,35 @@ hr.divider {
   display: block;
   word-break: break-all;
 }
+
+/* Child pages: each starts on a new page. */
+.child-page {
+  break-before: page;
+  page-break-before: always;
+}
+
+.contents {
+  margin: 0 0 12pt;
+  padding: 6pt 10pt;
+  border: 1px solid #e4dfd4;
+  font-size: 10pt;
+}
+
+.contents-title {
+  margin: 0 0 3pt;
+  font-weight: 700;
+}
+
+.contents ul {
+  margin: 0;
+  list-style: none;
+  padding-left: 0;
+}
+
+.contents .depth-2 { padding-left: 1.2em; }
+.contents .depth-3 { padding-left: 2.4em; }
+
+.note {
+  font-style: italic;
+  color: #6b4e12;
+}

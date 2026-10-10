@@ -1,6 +1,8 @@
 import { idbGet, idbSet } from "../lib/idb.js";
 import { buildDocx } from "../lib/docx.js";
-import { renderPrintDocument } from "../lib/html.js";
+import { renderCombinedDocument, renderPrintDocument } from "../lib/html.js";
+import { collectPages, combineForWord, depthLimit, MAX_PAGES } from "../lib/children.js";
+import { zipStore } from "../lib/zip.js";
 import { printTabToPdfBase64 } from "../lib/print-pdf.js";
 import { publishStatus } from "../lib/status.js";
 import { datedFilename, sanitizeFilename } from "../lib/text.js";
@@ -8,6 +10,8 @@ import { datedFilename, sanitizeFilename } from "../lib/text.js";
 const messageEl = document.getElementById("message");
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const PDF_MIME = "application/pdf";
+const ZIP_MIME = "application/zip";
+const CHILD_TIMEOUT_MS = 20000;
 const retainedUrls = new Map();
 
 chrome.downloads.onChanged.addListener((delta) => {
@@ -130,7 +134,7 @@ async function announce(job, phase, message) {
 }
 
 function downloadName(filename, extension) {
-  const base = sanitizeFilename(String(filename || "Untitled").replace(/\.(pdf|docx)$/i, ""));
+  const base = sanitizeFilename(String(filename || "Untitled").replace(/\.(pdf|docx|zip)$/i, ""));
   return `${base}.${extension}`;
 }
 
@@ -191,9 +195,10 @@ async function downloadBlob(bytes, filename, mime, ask) {
 }
 
 function chooseLabel(filename) {
-  return String(filename).toLowerCase().endsWith(".pdf")
-    ? "Choose where to save the PDF."
-    : "Choose where to save the Word file.";
+  const lower = String(filename).toLowerCase();
+  if (lower.endsWith(".pdf")) return "Choose where to save the PDF.";
+  if (lower.endsWith(".zip")) return "Choose where to save the zip file.";
+  return "Choose where to save the Word file.";
 }
 
 async function saveFile(bytes, filename, mime, ask) {
@@ -232,10 +237,15 @@ async function saveWord(job, model, base) {
   await saveFile(bytes, downloadName(base, "docx"), DOCX_MIME, ask);
 }
 
+async function printCss() {
+  return (await fetch(chrome.runtime.getURL("print/print.css"))).text();
+}
+
 async function showPrintDocument(model, prefs) {
-  const cssUrl = chrome.runtime.getURL("print/print.css");
-  const css = await (await fetch(cssUrl)).text();
-  const html = renderPrintDocument(model, prefs, css);
+  await showPrintHtml(renderPrintDocument(model, prefs, await printCss()));
+}
+
+async function showPrintHtml(html) {
   const parsed = new DOMParser().parseFromString(html, "text/html");
   const style = parsed.querySelector("style");
   document.getElementById("page-style").textContent = style ? style.textContent : "";
@@ -278,6 +288,108 @@ function printCurrentTab(tabId, prefs) {
   });
 }
 
+async function pdfBytes(html, prefs) {
+  await focusExportWindow();
+  await showPrintHtml(html);
+  const tab = await currentTab();
+  const bytes = base64ToBytes(await printCurrentTab(tab.id, prefs));
+  if (bytes.byteLength < 64) throw new Error("The export was empty, so nothing was saved.");
+  return bytes;
+}
+
+// Load one child page in an inactive tab, read it with the same extractor,
+// and close the tab. Gives up after CHILD_TIMEOUT_MS.
+async function loadChildPage(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  const started = Date.now();
+  try {
+    let lastError = "The page did not load in time.";
+    while (Date.now() - started < CHILD_TIMEOUT_MS) {
+      await delay(700);
+      let current;
+      try {
+        current = await chrome.tabs.get(tab.id);
+      } catch {
+        throw new Error("The page tab was closed.");
+      }
+      if (current.status !== "complete") continue;
+      try {
+        const response = await extract(tab.id);
+        if (response && response.ok && response.model) return response.model;
+        lastError = (response && response.error) || lastError;
+      } catch (error) {
+        lastError = (error && error.message) || lastError;
+      }
+    }
+    throw new Error(/still loading/i.test(lastError) ? "The page did not load in time." : lastError);
+  } finally {
+    try {
+      await chrome.tabs.remove(tab.id);
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+function uniqueName(name, used) {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf(".");
+  for (let n = 2; ; n += 1) {
+    const next = `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
+    if (!used.has(next)) {
+      used.add(next);
+      return next;
+    }
+  }
+}
+
+async function exportWithChildren(job, model, wantPdf, wantWord) {
+  const prefs = job.prefs || {};
+  await announce(job, "reading", "Reading child pages…");
+  const entries = await collectPages(model, loadChildPage, {
+    maxDepth: depthLimit(prefs),
+    maxPages: MAX_PAGES,
+    onProgress: ({ done, title }) => announce(job, "reading", `Reading child page ${done}: ${title || "Untitled"}…`),
+  });
+  const ask = wantsPrompt(prefs);
+  const base = datedFilename(model.title);
+  if (prefs.fileStyle === "zip") {
+    const files = [];
+    const used = new Set();
+    const css = await printCss();
+    for (const entry of entries) {
+      if (entry.error) continue;
+      const name = datedFilename(entry.title);
+      if (wantWord) {
+        await announce(job, "word", `Building Word: ${entry.title}…`);
+        files.push({ name: uniqueName(`${name}.docx`, used), data: await buildDocx(entry.model, prefs) });
+      }
+      if (wantPdf) {
+        await announce(job, "pdf", `Building PDF: ${entry.title}…`);
+        files.push({ name: uniqueName(`${name}.pdf`, used), data: await pdfBytes(renderPrintDocument(entry.model, prefs, css), prefs) });
+      }
+    }
+    const skipped = entries.filter((entry) => entry.error);
+    if (skipped.length) {
+      const text = skipped.map((entry) => `${entry.title}: ${entry.error}`).join("\r\n");
+      files.push({ name: uniqueName("Skipped pages.txt", used), data: new TextEncoder().encode(text) });
+    }
+    if (ask) await announce(job, "pdf", "Choose where to save the zip file.");
+    await saveFile(zipStore(files), downloadName(base, "zip"), ZIP_MIME, ask);
+    return;
+  }
+  if (wantWord) await saveWord(job, combineForWord(entries), base);
+  if (wantPdf) {
+    await announce(job, "pdf", "Saving PDF…");
+    const bytes = await pdfBytes(renderCombinedDocument(entries, prefs, await printCss()), prefs);
+    if (ask) await announce(job, "pdf", "Choose where to save the PDF.");
+    await saveFile(bytes, downloadName(base, "pdf"), PDF_MIME, ask);
+  }
+}
+
 async function savePdf(job, model, base) {
   const ask = wantsPrompt(job.prefs);
   await announce(job, "pdf", "Saving PDF…");
@@ -317,11 +429,16 @@ async function main() {
     const base = datedFilename(model.title);
     const wantWord = Boolean(job.toggles && job.toggles.word);
     const wantPdf = Boolean(job.toggles && job.toggles.pdf);
-    if (wantWord) {
-      await saveWord(job, model, base);
-      wordSaved = true;
+    const wantChildren = Boolean(job.toggles && job.toggles.children) && (model.childPages || []).length > 0;
+    if (wantChildren) {
+      await exportWithChildren(job, model, wantPdf, wantWord);
+    } else {
+      if (wantWord) {
+        await saveWord(job, model, base);
+        wordSaved = true;
+      }
+      if (wantPdf) await savePdf(job, model, base);
     }
-    if (wantPdf) await savePdf(job, model, base);
     await send({ type: "buildDone", jobId: job.id, message: savedMessage(wantPdf, wantWord) });
     window.close();
   } catch (error) {

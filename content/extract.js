@@ -204,6 +204,28 @@
     return "";
   }
 
+  // Sub-pages of this page (notion-page-block links in the content). Inline
+  // mentions and database row pages are not included.
+  function findChildPages(doc) {
+    const root = findContentRoot(doc);
+    if (!root) return [];
+    const out = [];
+    const seen = new Set();
+    for (const block of root.querySelectorAll(".notion-page-block")) {
+      if (block.closest(".notion-collection_view-block, .notion-collection_view_page-block, .notion-collection-item")) continue;
+      if (!isVisible(block)) continue;
+      const anchor = block.querySelector("a[href]");
+      const id = block.dataset ? block.dataset.blockId || "" : "";
+      const url = anchor ? absUrl(anchor.getAttribute("href"), doc) : (id ? `https://www.notion.so/${id.replace(/-/g, "")}` : "");
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      const copy = block.cloneNode(true);
+      for (const icon of copy.querySelectorAll(".notion-record-icon, [class*='page-icon'], img")) icon.remove();
+      out.push({ title: linkTitle(copy) || "Untitled", url });
+    }
+    return out;
+  }
+
   function findPageIcon(doc) {
     const content = findContentRoot(doc);
     const icons = Array.from(doc.querySelectorAll(".notion-record-icon, [class*='page-icon']")).filter((el) => {
@@ -1057,7 +1079,7 @@
       } catch {
         url = "";
       }
-      return { title: title || "Untitled", url, blocks, icon: findPageIcon(doc), font: pageFont(doc) };
+      return { title: title || "Untitled", url, blocks, icon: findPageIcon(doc), font: pageFont(doc), childPages: findChildPages(doc) };
     } finally {
       for (const block of opened.reverse()) {
         if (isToggleOpen(block)) await clickToggle(block);
@@ -1068,7 +1090,13 @@
 
   async function preview() {
     const title = findTitle(document);
-    return { ok: true, title: title || "Untitled" };
+    let childCount = 0;
+    try {
+      childCount = findChildPages(document).length;
+    } catch {
+      childCount = 0;
+    }
+    return { ok: true, title: title || "Untitled", childCount };
   }
 
   // Debug snapshot: the page content root only, with scripts, styles, and
@@ -1088,7 +1116,7 @@
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title.replace(/</g, "&lt;")} | Notion</title></head><body>\n<!-- Notion Export debug snapshot. Icon: ${icon.replace(/-->/g, "")} -->\n<h1>${title.replace(/</g, "&lt;")}</h1>\n${copy.outerHTML}\n</body></html>`;
   }
 
-  globalThis.NotionExportExtract = { extractFromDocument, snapshotHtml };
+  globalThis.NotionExportExtract = { extractFromDocument, snapshotHtml, findChildPages };
 
   if (globalThis.chrome && chrome.runtime && chrome.runtime.onMessage && !globalThis.__notionExportListener) {
     globalThis.__notionExportListener = true;
